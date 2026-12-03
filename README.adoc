@@ -227,6 +227,10 @@ Rules that do not match produce no listener calls.
 | `HALF_EVEN`
 | How results exceeding `decimalPrecision` are rounded. Any `java.math.RoundingMode` constant, e.g. `HALF_UP`.
 
+| `resolveTypes`
+| `true`
+| Whether to load the types used by rules from the project's compile classpath. With type information, the generated code calls the right Java methods, falls back to positional methods like `LocalDate.of(2024, 2, 29)` for multi-keyword messages, and converts number arguments to the parameter types. Can also be set via the `iskibal.resolveTypes` property.
+
 | `skip`
 | `false`
 | Set to `true` to skip the goal entirely. Can also be set via the `iskibal.skip` property.

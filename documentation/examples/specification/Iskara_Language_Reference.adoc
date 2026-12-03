@@ -6,8 +6,6 @@ For embedding Iskara in AsciiDoc and therefore externalizing blocks, see <<Ascii
 The main audience of this document are application developers and rule compiler designers.
 The document assumes familiarities with programming concepts.
 
-// TODO we probably need a way to construct new objects
-
 == Rule Engine Semantics
 
 Iskara is not a rule engine.
@@ -374,6 +372,43 @@ Use `passengers size` instead.
 All navigational operations _must_ be null-guarded by the rule compiler / rule engine.
 For example, given the expression `passport.address.street`, if `address` is null, the expression is terminated early and resolved to `null`.
 
+[[types_and_objects]]
+=== Types and objects
+
+The alias of an <<imports,imported type>> can be sent messages.
+This is how rules create new objects, call static methods and read constants:
+
+[source,iskara]
+----
+imports {
+  LocalDate := java.time.LocalDate
+  Money := org.acme.Money
+  Status := org.acme.OrderStatus
+}
+
+// ...
+then
+  let today := LocalDate now                   // static method without parameters
+  let deadline := LocalDate parse: "2025-12-31" // static method with a parameter
+  let empty := Money new                        // object construction
+  let price := Money new: 10 currency: "EUR"    // object construction with parameters
+  order.status := Status.SHIPPED                // constant / enum constant
+----
+
+* `new` constructs a new object.
+  With parameters, the keywords after `new:` are labels for the reader only; the values are passed to the constructor in order.
+* Any other message is a static method call, using the usual naming rules for <<_messages,messages>> with multiple parameters.
+* Navigation on a type reads a constant (a static field).
+  Further navigation and messages apply to the constant's value, e.g. `Money.ZERO.amount`.
+
+A type can only be used as the receiver of a message or navigation.
+Using it as a value (`x := LocalDate`) or assigning to one of its constants is an error.
+Facts, globals, outputs, data tables, local variables and block parameters must not reuse the name of an import alias, so it is always clear whether a name refers to a type or a value.
+
+NOTE: Note to rule compiler implementors: Many existing APIs, like Java's, use positional parameters instead of multi-keyword method names.
+If the compiler knows the target type and the concatenated method name (e.g. `ofMonthDay` for `LocalDate of: 2024 month: 2 day: 29`) does not exist, it should fall back to a method named after the first keyword with the same number of parameters (`LocalDate.of(2024, 2, 29)`).
+Since Iskara numbers are arbitrary-precision decimals, number arguments should be converted to the numeric parameter types of the target method.
+
 === Tables
 
 For <<data_tables>> and <<decision_tables>>, tables are specified using https://www.markdownguide.org/extended-syntax/#tables[Markdown Tables]:
@@ -382,6 +417,9 @@ For <<data_tables>> and <<decision_tables>>, tables are specified using https://
 ----
 | Age |
 ----
+
+Each table cell holds an expression, so text must be quoted (`"car"`, not `car`).
+A cell that is not a valid expression is an error.
 
 == Components of an Iskara Rule Unit
 
@@ -414,6 +452,7 @@ These preamble sections exist: <<imports>>, <<facts>>, <<outputs>>, <<globals>>,
 
 Imports declare type aliases for facts, globals, and outputs preamble sections.
 This keeps the remainder of the rule module free of technical identifiers.
+Rules can also use the aliases to create objects, call static methods and read constants, see <<types_and_objects>>.
 
 [source,iskara]
 ----

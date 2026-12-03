@@ -19,6 +19,7 @@ public final class JavaTypeInferenceContext {
     private final Map<String, JavaType> outputTypes = new HashMap<>();
     private final Map<String, JavaType> localTypes = new HashMap<>();
     private final Map<String, JavaType> dataTableTypes = new HashMap<>();
+    private final Map<String, JavaType> typeAliases = new HashMap<>();
 
     /// Creates a context with the given resolver.
     public JavaTypeInferenceContext(JavaTypeResolver resolver) {
@@ -34,6 +35,11 @@ public final class JavaTypeInferenceContext {
 
     /// Initializes the context with type information from a RuleModule.
     public void initializeFromModule(RuleModule module) {
+        // Register imported types, usable as receivers of static messages
+        for (Import imp : module.imports()) {
+            typeAliases.put(imp.alias(), resolver.resolve(imp.type()));
+        }
+
         // Register fact types
         for (Fact fact : module.facts()) {
             JavaType type = resolver.resolve(fact.type());
@@ -149,6 +155,16 @@ public final class JavaTypeInferenceContext {
         return outputTypes.getOrDefault(name, JavaType.UnknownType.INSTANCE);
     }
 
+    /// Returns the type an identifier refers to if it is an imported type alias,
+    /// or `null` otherwise.
+    ///
+    /// @param name
+    ///            the identifier name
+    /// @return the referenced type, or `null`
+    public JavaType lookupTypeAlias(String name) {
+        return typeAliases.get(name);
+    }
+
     /// Creates a child context for a nested scope (e.g., block).
     ///
     /// The child context shares fact, global, and output types but has its own local
@@ -160,6 +176,7 @@ public final class JavaTypeInferenceContext {
         child.outputTypes.putAll(this.outputTypes);
         child.localTypes.putAll(this.localTypes);
         child.dataTableTypes.putAll(this.dataTableTypes);
+        child.typeAliases.putAll(this.typeAliases);
         return child;
     }
 }

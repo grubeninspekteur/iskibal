@@ -60,6 +60,12 @@ public final class ReferenceValidator {
             scope.define(Symbol.dataTable(table.id()));
         }
 
+        // Defined last: name clashes with the declarations above are reported by
+        // the DeclarationValidator
+        for (Import imp : module.imports()) {
+            scope.define(Symbol.type(imp.alias(), imp.type()));
+        }
+
         return scope;
     }
 
@@ -129,7 +135,8 @@ public final class ReferenceValidator {
             }
         }
 
-        // Validate aliases - block parameters are registered when validating the Block expression
+        // Validate aliases - block parameters are registered when validating the Block
+        // expression
         for (Map.Entry<String, Block> entry : rule.aliases().entrySet()) {
             Scope aliasScope = moduleScope.createChild();
             Block block = entry.getValue();
@@ -150,7 +157,8 @@ public final class ReferenceValidator {
 
     private void validateStatement(Statement stmt, Scope scope, boolean inImplicitParameterBlock) {
         switch (stmt) {
-            case Statement.ExpressionStatement es -> validateExpression(es.expression(), scope, inImplicitParameterBlock);
+            case Statement.ExpressionStatement es ->
+                validateExpression(es.expression(), scope, inImplicitParameterBlock);
             case Statement.LetStatement ls -> {
                 // Check if this is a block parameter placeholder (Identifier("param"))
                 // Block parameters are represented as LetStatement(name, Identifier("param"))
@@ -159,7 +167,7 @@ public final class ReferenceValidator {
                     // First validate the expression, then add the local to scope
                     validateExpression(ls.expression(), scope, inImplicitParameterBlock);
                 }
-                scope.define(Symbol.local(ls.name()));
+                defineLocal(ls.name(), scope);
             }
         }
     }
@@ -171,7 +179,8 @@ public final class ReferenceValidator {
     private void validateExpression(Expression expr, Scope scope, boolean inImplicitParameterBlock) {
         switch (expr) {
             case Identifier id -> {
-                // In implicit parameter blocks, bare identifiers are treated as property accesses on 'it'
+                // In implicit parameter blocks, bare identifiers are treated as property
+                // accesses on 'it'
                 // so they should not be validated as scoped variables
                 if (!inImplicitParameterBlock) {
                     validateIdentifier(id, scope);
@@ -179,7 +188,7 @@ public final class ReferenceValidator {
             }
             case Literal lit -> validateLiteral(lit, scope);
             case MessageSend ms -> {
-                validateExpression(ms.receiver(), scope, inImplicitParameterBlock);
+                validateReceiver(ms.receiver(), scope, inImplicitParameterBlock);
                 switch (ms) {
                     case UnaryMessage _ -> {
                         // No arguments to validate
@@ -195,21 +204,24 @@ public final class ReferenceValidator {
                 }
             }
             case Binary bin -> {
-                // Only the left side of a binary in implicit block is transformed to it.property
-                // The right side should be validated normally (it could be a literal or another expression)
+                // Only the left side of a binary in implicit block is transformed to
+                // it.property
+                // The right side should be validated normally (it could be a literal or another
+                // expression)
                 validateExpression(bin.left(), scope, inImplicitParameterBlock);
                 validateExpression(bin.right(), scope, false);
             }
             case Assignment assign -> {
+                validateAssignmentTarget(assign.target(), scope);
                 validateExpression(assign.target(), scope, inImplicitParameterBlock);
                 validateExpression(assign.value(), scope, inImplicitParameterBlock);
             }
-            case Navigation nav -> validateExpression(nav.receiver(), scope, inImplicitParameterBlock);
+            case Navigation nav -> validateReceiver(nav.receiver(), scope, inImplicitParameterBlock);
             case Block block -> {
                 Scope blockScope = scope.createChild();
                 // Register explicit block parameters
                 for (String param : block.parameters()) {
-                    blockScope.define(Symbol.local(param));
+                    defineLocal(param, blockScope);
                 }
                 // Register implicit 'it' parameter for shorthand blocks [| expr]
                 if (block.hasImplicitParameter()) {
@@ -242,8 +254,42 @@ public final class ReferenceValidator {
                 diagnostics.add(SemanticDiagnostic.error("Undefined identifier", name));
             } else if (symbol.get().kind() == Symbol.Kind.GLOBAL) {
                 diagnostics.add(SemanticDiagnostic.error("Global '" + name + "' must be accessed with @ prefix", name));
+            } else if (symbol.get().kind() == Symbol.Kind.TYPE) {
+                diagnostics.add(SemanticDiagnostic
+                        .error("Type '" + name + "' cannot be used as a value; send it a message (e.g. `" + name
+                                + " new`) or access a constant (e.g. `" + name + ".CONSTANT`)", name));
             }
         }
+    }
+
+    /// Validates the receiver of a message send or navigation. Unlike other
+    /// positions, a receiver may be a type reference.
+    private void validateReceiver(Expression receiver, Scope scope, boolean inImplicitParameterBlock) {
+        if (!inImplicitParameterBlock && isTypeReference(receiver, scope)) {
+            return;
+        }
+        validateExpression(receiver, scope, inImplicitParameterBlock);
+    }
+
+    private static boolean isTypeReference(Expression expr, Scope scope) {
+        return expr instanceof Identifier id
+                && scope.lookup(id.name()).filter(s -> s.kind() == Symbol.Kind.TYPE).isPresent();
+    }
+
+    private void validateAssignmentTarget(Expression target, Scope scope) {
+        if (target instanceof Navigation nav && nav.names().size() == 1 && isTypeReference(nav.receiver(), scope)) {
+            diagnostics.add(SemanticDiagnostic.error("Cannot assign to static field '" + nav.names().getFirst()
+                    + "' of type '" + ((Identifier) nav.receiver()).name() + "'", nav.names().getFirst()));
+        }
+    }
+
+    /// Defines a local variable or block parameter, rejecting names of imported
+    /// types so that every identifier resolves unambiguously.
+    private void defineLocal(String name, Scope scope) {
+        if (isTypeReference(new Identifier(name), scope)) {
+            diagnostics.add(SemanticDiagnostic.error("Local variable shadows imported type '" + name + "'", name));
+        }
+        scope.define(Symbol.local(name));
     }
 
     private void validateLiteral(Literal lit, Scope scope) {

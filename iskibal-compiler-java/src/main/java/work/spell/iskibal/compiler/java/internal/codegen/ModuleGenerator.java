@@ -39,9 +39,6 @@ public final class ModuleGenerator {
 
         writer.beginClass(options.className());
 
-        generateFields(writer, module);
-        generateConstructor(writer, module);
-
         Set<String> globalNames = new HashSet<>();
         for (Global g : module.globals()) {
             globalNames.add(g.name());
@@ -61,7 +58,11 @@ public final class ModuleGenerator {
         }
 
         ExpressionGenerator exprGen = new ExpressionGenerator(options, globalNames, outputNames, outputTypes,
-                typeVisitor);
+                typeVisitor, typeAliases(module));
+
+        generateFields(writer, module);
+        generateConstructor(writer, module, exprGen);
+
         StatementGenerator stmtGen = new StatementGenerator(exprGen);
         RuleGenerator ruleGen = new RuleGenerator(stmtGen, exprGen, options);
 
@@ -158,18 +159,15 @@ public final class ModuleGenerator {
         }
     }
 
-    private void generateConstructor(RuleClassWriter writer, RuleModule module) {
-        Set<String> globalNames = new HashSet<>();
-        for (Global g : module.globals()) {
-            globalNames.add(g.name());
+    private static Map<String, String> typeAliases(RuleModule module) {
+        Map<String, String> typeAliases = new HashMap<>();
+        for (Import imp : module.imports()) {
+            typeAliases.put(imp.alias(), imp.type());
         }
-        Set<String> outputNames = new HashSet<>();
-        for (Output o : module.outputs()) {
-            outputNames.add(o.name());
-        }
+        return typeAliases;
+    }
 
-        ExpressionGenerator exprGen = new ExpressionGenerator(options, globalNames, outputNames);
-
+    private void generateConstructor(RuleClassWriter writer, RuleModule module, ExpressionGenerator exprGen) {
         List<String> params = new ArrayList<>();
         for (Fact fact : module.facts()) {
             params.add(fact.type() + " " + JavaIdentifiers.sanitize(fact.name()));
@@ -196,7 +194,7 @@ public final class ModuleGenerator {
             for (Output output : module.outputs()) {
                 if (output.initialValue() != null) {
                     body.assign("this." + JavaIdentifiers.sanitize(output.name()),
-                            exprGen.generate(output.initialValue()));
+                            exprGen.generateCoerced(output.initialValue(), output.type()));
                 }
             }
         });

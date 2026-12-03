@@ -51,6 +51,18 @@ public final class DeclarationValidator {
             }
         }
 
+        // Import aliases name types; they must not be reused as value names
+        Set<String> importAliases = new HashSet<>();
+        for (Import imp : module.imports()) {
+            if (!importAliases.add(imp.alias())) {
+                diagnostics.add(SemanticDiagnostic.error("Duplicate import alias", imp.alias()));
+            } else if (names.contains(imp.alias()) || globalNames.contains(imp.alias())
+                    || tableIds.contains(imp.alias())) {
+                diagnostics.add(SemanticDiagnostic
+                        .error("Import alias conflicts with a fact, global, output or data table name", imp.alias()));
+            }
+        }
+
         // Rule IDs must be unique across the entire module, including the rules
         // created by decision table rows.
         Set<String> ruleIds = new HashSet<>();

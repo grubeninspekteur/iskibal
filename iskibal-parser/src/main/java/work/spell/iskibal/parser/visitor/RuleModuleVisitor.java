@@ -235,10 +235,11 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
         // Convert decision table rows to Rule.DecisionTableRule.Row
         List<Rule.DecisionTableRule.Row> rows = new ArrayList<>();
         for (var structRow : structure.rows()) {
-            List<Statement> whenStmts = buildDecisionStatements(structure.whenColumns(), structRow.whenCells(),
-                    aliases);
-            List<Statement> thenStmts = buildDecisionStatements(structure.thenColumns(), structRow.thenCells(),
-                    aliases);
+            String location = "decision table '" + id + "', row '" + structRow.id() + "'";
+            List<Statement> whenStmts = buildDecisionStatements(structure.whenColumns(), structRow.whenCells(), aliases,
+                    location);
+            List<Statement> thenStmts = buildDecisionStatements(structure.thenColumns(), structRow.thenCells(), aliases,
+                    location);
             rows.add(new Rule.DecisionTableRule.Row(structRow.id(), whenStmts, thenStmts));
         }
 
@@ -265,12 +266,13 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
         return aliasName;
     }
 
-    private List<Statement> buildDecisionStatements(List<TableVisitor.ColumnDef> columns, List<String> cells,
-            Map<String, Block> aliases) {
+    private List<Statement> buildDecisionStatements(List<TableVisitor.ColumnDef> columns, List<TableVisitor.Cell> cells,
+            Map<String, Block> aliases, String location) {
         List<Statement> statements = new ArrayList<>();
 
         for (int i = 0; i < columns.size() && i < cells.size(); i++) {
-            String cellValue = cells.get(i);
+            TableVisitor.Cell cell = cells.get(i);
+            String cellValue = cell.text();
             String columnExpr = columns.get(i).expression();
 
             // Check if column references an alias
@@ -290,8 +292,15 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
 
                     // Check if block has explicit parameters (new style [:paramName | ...])
                     if (!parameters.isEmpty()) {
+                        if (cellValue.equals("*")) {
+                            diagnostics.addError(
+                                    "Alias '#" + aliasName + "' expects a value for parameter '" + parameters.getFirst()
+                                            + "', but the cell in " + location + " is a wildcard",
+                                    cell.line(), cell.column());
+                            continue;
+                        }
                         // Substitute the cell value for the first parameter
-                        Expression cellExpr = parseCellAsExpression(cellValue);
+                        Expression cellExpr = tableVisitor.parseCell(cellValue, cell, location);
                         statements.add(new Statement.LetStatement(parameters.getFirst(), cellExpr));
                         // Add all the block statements
                         statements.addAll(aliasStatements);
@@ -308,33 +317,13 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
                     continue;
                 }
                 // Combine column expression with cell value
-                String fullExpr = columnExpr + " " + cellValue;
-                Expression expr = parseCellAsExpression(fullExpr.trim());
+                String fullExpr = (columnExpr + " " + cellValue).trim();
+                Expression expr = tableVisitor.parseCell(fullExpr, cell, location);
                 statements.add(new Statement.ExpressionStatement(expr));
             }
         }
 
         return statements;
-    }
-
-    private Expression parseCellAsExpression(String text) {
-        if (text.isEmpty()) {
-            return new Expression.Literal.NullLiteral();
-        }
-        try {
-            var lexer = new work.spell.iskibal.parser.IskaraLexer(org.antlr.v4.runtime.CharStreams.fromString(text));
-            var tokens = new org.antlr.v4.runtime.CommonTokenStream(lexer);
-            var parser = new IskaraParser(tokens);
-            lexer.removeErrorListeners();
-            parser.removeErrorListeners();
-            var exprCtx = parser.expression();
-            if (parser.getNumberOfSyntaxErrors() == 0) {
-                return expressionVisitor.visit(exprCtx);
-            }
-        } catch (Exception e) {
-            // Fall through
-        }
-        return new Expression.Literal.StringLiteral(text);
     }
 
     // =========================================================================

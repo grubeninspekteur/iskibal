@@ -18,6 +18,7 @@ import work.spell.iskibal.model.Expression.Assignment;
 import work.spell.iskibal.model.Expression.Binary;
 import work.spell.iskibal.model.Expression.Identifier;
 import work.spell.iskibal.model.Expression.Literal;
+import work.spell.iskibal.model.Expression.MessageSend;
 import work.spell.iskibal.model.Expression.Navigation;
 
 class JavaCompilerTest {
@@ -29,6 +30,48 @@ class JavaCompilerTest {
     void setUp() {
         compiler = new JavaCompilerImpl();
         options = JavaCompilerOptions.of("com.example.rules", "GeneratedRules", true);
+    }
+
+    @Nested
+    @DisplayName("Type references without type information")
+    class TypeReferences {
+
+        @Test
+        @DisplayName("generates constructor calls, static calls and static field access")
+        void typeReferences() {
+            var shipment = new Identifier("Shipment");
+            var module = new RuleModule.Default(List.of(new Import.Definition("Shipment", "org.acme.Shipment")),
+                    List.of(), List.of(), List.of(new Output.Definition("result", "Object", null, null)), List.of(),
+                    List.of(new Rule.SimpleRule("R1", null, List.of(),
+                            List.of(assign(new MessageSend.UnaryMessage(shipment, "new")),
+                                    assign(new MessageSend.KeywordMessage(shipment,
+                                            List.of(new MessageSend.KeywordMessage.KeywordPart("new",
+                                                    new Literal.StringLiteral("Berlin")),
+                                                    new MessageSend.KeywordMessage.KeywordPart("weight",
+                                                            new Literal.NumberLiteral(BigDecimal.TEN))))),
+                                    assign(new MessageSend.UnaryMessage(shipment, "defaultShipment")),
+                                    assign(new MessageSend.KeywordMessage(shipment,
+                                            List.of(new MessageSend.KeywordMessage.KeywordPart("to",
+                                                    new Literal.StringLiteral("Paris")),
+                                                    new MessageSend.KeywordMessage.KeywordPart("express",
+                                                            new Literal.BooleanLiteral(true))))),
+                                    assign(new Navigation(shipment, List.of("NONE", "destination")))),
+                            List.of())));
+
+            CompilationResult result = compiler.compile(module, JavaCompilerOptions.of("", "Rules", false));
+
+            assertThat(result.isSuccess()).isTrue();
+            assertThat(result.getSourceFiles().orElseThrow().values().iterator().next())
+                    .contains("this.result = new org.acme.Shipment();")
+                    .contains("this.result = new org.acme.Shipment(\"Berlin\", new java.math.BigDecimal(\"10\"));")
+                    .contains("this.result = org.acme.Shipment.defaultShipment();")
+                    .contains("this.result = org.acme.Shipment.toExpress(\"Paris\", true);")
+                    .contains("this.result = org.acme.Shipment.NONE.getDestination();");
+        }
+
+        private static Statement assign(Expression value) {
+            return new Statement.ExpressionStatement(new Assignment(new Identifier("result"), value));
+        }
     }
 
     @Nested
@@ -230,16 +273,15 @@ class JavaCompilerTest {
         @Test
         @DisplayName("Generates RuleListener field and constructor parameter when diagnostics enabled")
         void generatesListenerFieldAndParam() {
-            var module = new RuleModule.Default(
-                    List.of(), List.of(new Fact.Definition("item", "Item", "")), List.of(),
+            var module = new RuleModule.Default(List.of(), List.of(new Fact.Definition("item", "Item", "")), List.of(),
                     List.of(new Output.Definition("discount", "BigDecimal", new Literal.NumberLiteral(BigDecimal.ZERO),
                             "")),
                     List.of(),
                     List.of(new Rule.SimpleRule("R1", "My rule",
                             List.of(new Statement.ExpressionStatement(new Binary(new Identifier("item"),
                                     Binary.Operator.NOT_EQUALS, new Literal.NullLiteral()))),
-                            List.of(new Statement.ExpressionStatement(
-                                    new Assignment(new Identifier("discount"), new Literal.NumberLiteral(BigDecimal.TEN)))),
+                            List.of(new Statement.ExpressionStatement(new Assignment(new Identifier("discount"),
+                                    new Literal.NumberLiteral(BigDecimal.TEN)))),
                             List.of())));
 
             var diagnosticsOptions = JavaCompilerOptions.withDiagnostics("com.example.rules", "GeneratedRules");
@@ -257,13 +299,11 @@ class JavaCompilerTest {
         @Test
         @DisplayName("Does not generate listener code without diagnostics enabled")
         void noListenerCodeWithoutDiagnostics() {
-            var module = new RuleModule.Default(List.of(), List.of(), List.of(),
-                    List.of(new Output.Definition("result", "BigDecimal", new Literal.NumberLiteral(BigDecimal.ZERO),
-                            "")),
+            var module = new RuleModule.Default(List.of(), List.of(), List.of(), List
+                    .of(new Output.Definition("result", "BigDecimal", new Literal.NumberLiteral(BigDecimal.ZERO), "")),
                     List.of(),
-                    List.of(new Rule.SimpleRule("R1", "Rule", List.of(),
-                            List.of(new Statement.ExpressionStatement(
-                                    new Assignment(new Identifier("result"), new Literal.NumberLiteral(BigDecimal.ONE)))),
+                    List.of(new Rule.SimpleRule("R1", "Rule", List.of(), List.of(new Statement.ExpressionStatement(
+                            new Assignment(new Identifier("result"), new Literal.NumberLiteral(BigDecimal.ONE)))),
                             List.of())));
 
             CompilationResult result = compiler.compile(module, options);

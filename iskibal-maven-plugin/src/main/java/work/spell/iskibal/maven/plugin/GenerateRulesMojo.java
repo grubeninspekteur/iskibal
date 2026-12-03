@@ -4,6 +4,10 @@ import java.io.File;
 import java.io.IOException;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.util.ArrayList;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -11,12 +15,14 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
 
 import work.spell.iskibal.asciidoc.AsciiDocParser;
@@ -39,7 +45,7 @@ import work.spell.iskibal.parser.api.Parser;
 ///
 /// Each source file produces one Java class whose name is derived from the
 /// filename in PascalCase (e.g. `discount_rules.iskara` → `DiscountRules`).
-@Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, requiresProject = true, threadSafe = false)
+@Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, requiresProject = true, threadSafe = false, requiresDependencyResolution = ResolutionScope.COMPILE)
 public class GenerateRulesMojo extends AbstractMojo {
 
     /// Directory to scan for rule source files.
@@ -74,6 +80,15 @@ public class GenerateRulesMojo extends AbstractMojo {
     /// [#decimalPrecision]. One of the [RoundingMode] constants, e.g. `HALF_UP`.
     @Parameter(defaultValue = "HALF_EVEN", property = "iskibal.roundingMode")
     private RoundingMode roundingMode;
+
+    /// Whether to resolve the Java types used in rules (JDK classes and classes of
+    /// the project's compile dependencies) during code generation. This enables
+    /// calling Java methods and constructors with numeric parameters, picks the
+    /// right overloads and accessors, and is required for Java APIs such as
+    /// `LocalDate of: 2024 month: 1 day: 31`. Classes of the project itself are not
+    /// compiled yet when rules are generated and are therefore not resolved.
+    @Parameter(defaultValue = "true", property = "iskibal.resolveTypes")
+    private boolean resolveTypes;
 
     /// Whether to skip execution of this goal.
     @Parameter(defaultValue = "false", property = "iskibal.skip")
@@ -114,14 +129,36 @@ public class GenerateRulesMojo extends AbstractMojo {
         SemanticAnalyzer analyzer = SemanticAnalyzer.load();
         JavaCompiler compiler = JavaCompiler.load();
 
-        try (AsciiDocParser adocParser = new AsciiDocParser()) {
+        try (AsciiDocParser adocParser = new AsciiDocParser();
+                URLClassLoader typeClassLoader = createTypeClassLoader()) {
             for (Path sourceFile : sourceFiles) {
-                processFile(sourceFile, parser, analyzer, compiler, adocParser);
+                processFile(sourceFile, parser, analyzer, compiler, adocParser, resolveTypes ? typeClassLoader : null);
             }
+        } catch (IOException e) {
+            throw new MojoExecutionException("Failed to close type class loader", e);
         }
 
         project.addCompileSourceRoot(outputDirectory.getAbsolutePath());
         getLog().info("Added compile source root: " + outputDirectory);
+    }
+
+    /// Creates a class loader over the project's compile dependencies, isolated
+    /// from the plugin's own classes. The project's output directory is excluded:
+    /// it is not compiled yet, and stale classes from a previous build would make
+    /// the generated code depend on whether the build was cleaned.
+    private URLClassLoader createTypeClassLoader() throws MojoExecutionException {
+        List<URL> urls = new ArrayList<>();
+        try {
+            String outputDirectory = project.getBuild().getOutputDirectory();
+            for (String element : project.getCompileClasspathElements()) {
+                if (!Path.of(element).equals(Path.of(outputDirectory))) {
+                    urls.add(Path.of(element).toUri().toURL());
+                }
+            }
+        } catch (DependencyResolutionRequiredException | MalformedURLException e) {
+            throw new MojoExecutionException("Failed to resolve the compile classpath", e);
+        }
+        return new URLClassLoader("iskibal-types", urls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader());
     }
 
     private List<Path> collectSourceFiles() throws MojoExecutionException {
@@ -136,7 +173,8 @@ public class GenerateRulesMojo extends AbstractMojo {
     }
 
     private void processFile(Path sourceFile, Parser parser, SemanticAnalyzer analyzer, JavaCompiler compiler,
-            AsciiDocParser adocParser) throws MojoExecutionException, MojoFailureException {
+            AsciiDocParser adocParser, ClassLoader typeClassLoader)
+            throws MojoExecutionException, MojoFailureException {
         String fileName = sourceFile.getFileName().toString();
         boolean isAsciiDoc = fileName.endsWith(".adoc");
         getLog().info("Compiling rule source: " + sourceFile);
@@ -174,8 +212,8 @@ public class GenerateRulesMojo extends AbstractMojo {
 
         // Code generation
         String className = deriveClassName(fileName);
-        JavaCompilerOptions options = new JavaCompilerOptions(packageName, className, generateNullChecks, null,
-                diagnostics, mathContext());
+        JavaCompilerOptions options = new JavaCompilerOptions(packageName, className, generateNullChecks,
+                typeClassLoader, diagnostics, mathContext());
         CompilationResult codegenResult = compiler.compile(module, options);
 
         if (!codegenResult.isSuccess()) {

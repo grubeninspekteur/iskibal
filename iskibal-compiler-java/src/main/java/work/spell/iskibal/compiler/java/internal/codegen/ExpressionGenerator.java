@@ -7,6 +7,7 @@ import work.spell.iskibal.compiler.java.api.JavaCompilerOptions;
 import work.spell.iskibal.compiler.java.types.JavaType;
 import work.spell.iskibal.compiler.java.types.JavaTypedExpression;
 import work.spell.iskibal.compiler.java.types.JavaTypeInferenceVisitor;
+import work.spell.iskibal.compiler.java.types.ResolvedExecutable;
 import work.spell.iskibal.model.Expression.Assignment;
 import work.spell.iskibal.model.Expression.Binary;
 import work.spell.iskibal.model.Expression.Block;
@@ -26,23 +27,54 @@ public final class ExpressionGenerator {
     private final Set<String> outputNames;
     private final Map<String, String> outputTypes;
     private final JavaTypeInferenceVisitor typeVisitor;
+    private final Map<String, String> typeAliases;
 
     public ExpressionGenerator(JavaCompilerOptions options, Set<String> globalNames, Set<String> outputNames) {
-        this(options, globalNames, outputNames, Map.of(), null);
+        this(options, globalNames, outputNames, Map.of(), null, Map.of());
     }
 
     public ExpressionGenerator(JavaCompilerOptions options, Set<String> globalNames, Set<String> outputNames,
             Map<String, String> outputTypes) {
-        this(options, globalNames, outputNames, outputTypes, null);
+        this(options, globalNames, outputNames, outputTypes, null, Map.of());
     }
 
     public ExpressionGenerator(JavaCompilerOptions options, Set<String> globalNames, Set<String> outputNames,
             Map<String, String> outputTypes, JavaTypeInferenceVisitor typeVisitor) {
+        this(options, globalNames, outputNames, outputTypes, typeVisitor, Map.of());
+    }
+
+    /// Creates a generator.
+    ///
+    /// @param typeAliases
+    ///            imported type aliases mapped to their qualified names; identifiers
+    ///            naming them are type references (static messages, `new`, static
+    ///            fields)
+    public ExpressionGenerator(JavaCompilerOptions options, Set<String> globalNames, Set<String> outputNames,
+            Map<String, String> outputTypes, JavaTypeInferenceVisitor typeVisitor, Map<String, String> typeAliases) {
         this.options = options;
         this.globalNames = globalNames;
         this.outputNames = outputNames;
         this.outputTypes = outputTypes;
         this.typeVisitor = typeVisitor;
+        this.typeAliases = typeAliases;
+    }
+
+    /// Returns the qualified type name if the expression is a reference to an
+    /// imported type, or `null` otherwise.
+    private String typeReference(Expression expr) {
+        return expr instanceof Identifier id ? typeAliases.get(id.name()) : null;
+    }
+
+    /// Returns the inferred type, or `null` if it is unknown, carries no
+    /// information (`Object`, e.g. from an unresolved generic), or type inference
+    /// is disabled.
+    private JavaType getKnownType(Expression expr) {
+        JavaType type = getType(expr);
+        return type instanceof JavaType.UnknownType || JavaType.OBJECT.equals(type) ? null : type;
+    }
+
+    private Optional<ResolvedExecutable> resolveExecutable(MessageSend ms) {
+        return typeVisitor == null ? Optional.empty() : typeVisitor.resolveExecutable(ms);
     }
 
     /// Returns true if type inference is enabled.
@@ -85,8 +117,26 @@ public final class ExpressionGenerator {
         };
     }
 
+    /// Generates Java code for an expression whose value is stored in a variable
+    /// of the given declared type, converting numbers to that type if needed.
+    ///
+    /// @param expr
+    ///            the expression
+    /// @param targetType
+    ///            the declared type name as written in the rule source
+    /// @return the Java code
+    public String generateCoerced(Expression expr, String targetType) {
+        return applyTypeCoercion(generate(expr), targetType);
+    }
+
     private String generateIdentifier(Identifier id) {
         String name = id.name();
+
+        // Imported types (only valid as receivers, checked by semantic analysis)
+        String typeReference = typeReference(id);
+        if (typeReference != null) {
+            return typeReference;
+        }
 
         // Handle @ prefix for globals
         if (name.startsWith("@")) {
@@ -174,6 +224,11 @@ public final class ExpressionGenerator {
     }
 
     private String generateMessageSend(MessageSend ms) {
+        String typeReference = typeReference(ms.receiver());
+        if (typeReference != null) {
+            return generateStaticMessage(typeReference, ms);
+        }
+
         String receiver = generate(ms.receiver());
 
         return switch (ms) {
@@ -201,28 +256,74 @@ public final class ExpressionGenerator {
         };
     }
 
+    /// Generates a message sent to a type: a constructor call (`Type new`,
+    /// `Type new: a label: b`) or a static method call.
+    private String generateStaticMessage(String qualifiedType, MessageSend ms) {
+        Optional<ResolvedExecutable> resolved = resolveExecutable(ms);
+        return switch (ms) {
+            case UnaryMessage um when "new".equals(um.selector()) -> "new " + qualifiedType + "()";
+            case UnaryMessage um -> qualifiedType + "." + um.selector() + "()";
+            case KeywordMessage km when "new".equals(km.parts().getFirst().keyword()) ->
+                "new " + qualifiedType + "(" + generateArguments(km, resolved) + ")";
+            case KeywordMessage km ->
+                qualifiedType + "." + resolved.map(ResolvedExecutable::name).orElseGet(() -> concatenatedSelector(km))
+                        + "(" + generateArguments(km, resolved) + ")";
+            case DefaultMessage _ ->
+                throw new IllegalArgumentException("Default message cannot be sent to type " + qualifiedType);
+        };
+    }
+
+    private static String concatenatedSelector(KeywordMessage km) {
+        StringBuilder methodName = new StringBuilder(km.parts().getFirst().keyword());
+        for (int i = 1; i < km.parts().size(); i++) {
+            methodName.append(JavaIdentifiers.capitalize(km.parts().get(i).keyword()));
+        }
+        return methodName.toString();
+    }
+
+    /// Generates the comma-separated arguments of a keyword message. If the
+    /// invoked Java method is known, numeric arguments are converted to the
+    /// declared parameter types (Iskara numbers are `BigDecimal`).
+    private String generateArguments(KeywordMessage km, Optional<ResolvedExecutable> resolved) {
+        List<String> args = new ArrayList<>();
+        for (int i = 0; i < km.parts().size(); i++) {
+            Expression argument = km.parts().get(i).argument();
+            String code = generate(argument);
+            if (resolved.isPresent()) {
+                JavaType parameterType = resolved.get().parameterTypes().get(i);
+                JavaType argumentType = getKnownType(argument);
+                if (parameterType.isNumeric() && (argumentType == null
+                        || !argumentType.qualifiedName().equals(parameterType.qualifiedName()))) {
+                    code = applyTypeCoercion(code, parameterType.qualifiedName());
+                }
+            }
+            args.add(code);
+        }
+        return String.join(", ", args);
+    }
+
     private String generateUnaryMessage(String receiver, String selector, Expression receiverExpr) {
         // Check if receiver is a collection when type info is available
-        JavaType receiverType = getType(receiverExpr);
+        JavaType receiverType = getKnownType(receiverExpr);
         boolean isCollection = receiverType != null && receiverType.isCollection();
 
         // Handle special collection unary messages
         return switch (selector) {
             case "exists", "notEmpty" -> {
-                if (hasTypeInfo() && !isCollection) {
+                if (receiverType != null && !isCollection) {
                     // Not a collection - treat as regular method call
                     yield receiver + "." + selector + "()";
                 }
                 yield "!" + receiver + ".isEmpty()";
             }
             case "doesNotExist", "empty" -> {
-                if (hasTypeInfo() && !isCollection) {
+                if (receiverType != null && !isCollection) {
                     yield receiver + "." + selector + "()";
                 }
                 yield receiver + ".isEmpty()";
             }
             case "sum" -> {
-                if (hasTypeInfo() && !isCollection) {
+                if (receiverType != null && !isCollection) {
                     yield receiver + ".sum()";
                 }
                 yield receiver + ".stream().reduce(java.math.BigDecimal.ZERO, (a, b) -> a.add(toBigDecimal(b)))";
@@ -238,33 +339,33 @@ public final class ExpressionGenerator {
             String arg = generate(part.argument());
 
             // Check if receiver is a collection when type info is available
-            JavaType receiverType = getType(receiverExpr);
+            JavaType receiverType = getKnownType(receiverExpr);
             boolean isCollection = receiverType != null && receiverType.isCollection();
             boolean isMap = receiverType != null && receiverType.isMap();
 
             // Handle special keyword messages based on type
             return switch (keyword) {
                 case "all" -> {
-                    if (hasTypeInfo() && !isCollection) {
+                    if (receiverType != null && !isCollection) {
                         // Not a collection - treat as regular method call
                         yield receiver + ".all(" + arg + ")";
                     }
                     yield receiver + ".stream().allMatch(" + arg + ")";
                 }
                 case "each" -> {
-                    if (hasTypeInfo() && !isCollection) {
+                    if (receiverType != null && !isCollection) {
                         yield receiver + ".each(" + arg + ")";
                     }
                     yield receiver + ".forEach(" + arg + ")";
                 }
                 case "where" -> {
-                    if (hasTypeInfo() && !isCollection) {
+                    if (receiverType != null && !isCollection) {
                         yield receiver + ".where(" + arg + ")";
                     }
                     yield receiver + ".stream().filter(" + arg + ").toList()";
                 }
                 case "at" -> {
-                    if (hasTypeInfo()) {
+                    if (receiverType != null) {
                         if (isCollection) {
                             yield receiver + ".get(" + arg + ".intValue())";
                         } else if (isMap) {
@@ -300,24 +401,14 @@ public final class ExpressionGenerator {
                     }
                     yield "{ if (!(" + receiver + ")) ((Runnable)" + arg + ").run(); }";
                 }
-                default -> receiver + "." + keyword + "(" + arg + ")";
+                default -> receiver + "." + keyword + "(" + generateArguments(km, resolveExecutable(km)) + ")";
             };
         }
-        // Multi-keyword message: receiver k1: a1 k2: a2 -> receiver.k1K2(a1, a2)
-        StringBuilder methodName = new StringBuilder();
-        StringBuilder args = new StringBuilder();
-        boolean first = true;
-        for (KeywordMessage.KeywordPart part : km.parts()) {
-            if (first) {
-                methodName.append(part.keyword());
-                first = false;
-            } else {
-                methodName.append(JavaIdentifiers.capitalize(part.keyword()));
-                args.append(", ");
-            }
-            args.append(generate(part.argument()));
-        }
-        return receiver + "." + methodName + "(" + args + ")";
+        // Multi-keyword message: receiver k1: a1 k2: a2 -> receiver.k1K2(a1, a2),
+        // or the Java method resolved for it
+        Optional<ResolvedExecutable> resolved = resolveExecutable(km);
+        String methodName = resolved.map(ResolvedExecutable::name).orElseGet(() -> concatenatedSelector(km));
+        return receiver + "." + methodName + "(" + generateArguments(km, resolved) + ")";
     }
 
     private String generateAtAccess(String receiver, String indexOrKey) {
@@ -409,7 +500,16 @@ public final class ExpressionGenerator {
     }
 
     private String generateNavigationAssignment(Navigation nav, Expression value) {
-        String receiver = generate(nav.receiver());
+        String typeReference = typeReference(nav.receiver());
+        String receiver;
+        if (typeReference != null) {
+            // Type.FIELD.property := value (assigning Type.FIELD itself is rejected
+            // by semantic analysis)
+            receiver = typeReference + "." + nav.names().getFirst();
+            nav = new Navigation(nav.receiver(), nav.names().subList(1, nav.names().size()));
+        } else {
+            receiver = generate(nav.receiver());
+        }
         String valueCode = generate(value);
 
         // Build the navigation path, using getters for all but the last property
@@ -445,10 +545,26 @@ public final class ExpressionGenerator {
     }
 
     private String generateNavigation(Navigation nav) {
-        String receiver = generate(nav.receiver());
-
-        // Get type information if available
-        JavaType receiverType = getType(nav.receiver());
+        String receiver;
+        JavaType receiverType;
+        String typeReference = typeReference(nav.receiver());
+        if (typeReference != null) {
+            // Type.CONSTANT reads a static field; further names navigate as usual
+            String field = nav.names().getFirst();
+            receiver = typeReference + "." + field;
+            receiverType = hasTypeInfo()
+                    ? typeVisitor.context().resolver().resolveStaticField(typeVisitor.referencedType(nav.receiver()),
+                            field)
+                    : null;
+            if (nav.names().size() == 1) {
+                return receiver;
+            }
+            nav = new Navigation(nav.receiver(), nav.names().subList(1, nav.names().size()));
+        } else {
+            receiver = generate(nav.receiver());
+            // Get type information if available
+            receiverType = getType(nav.receiver());
+        }
 
         if (hasTypeInfo() && receiverType != null && receiverType.isCollection()) {
             // Collection navigation - use flatMap pattern

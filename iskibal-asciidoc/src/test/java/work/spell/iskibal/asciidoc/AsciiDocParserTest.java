@@ -259,7 +259,7 @@ class AsciiDocParserTest {
                 |===
                 | ID 2+| WHEN | THEN
 
-                | h| #hasBirthday h| age h| discount
+                | h| #hasBirthday h| age h| discount :=
 
                 | BIRTHDAY | * | | 10
                 | SENIOR | | >= 65 | 15

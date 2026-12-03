@@ -260,6 +260,21 @@ class ExpressionSemanticsE2ETest {
         }
 
         @Test
+        @DisplayName("output initial values are converted to the declared numeric type")
+        void numericOutputInitialValues() throws Exception {
+            String source = """
+                    outputs {
+                        count: Integer := 0
+                        big: Long := 12
+                    }
+                    """;
+            CompiledRules rules = evaluate(RuleTestBuilder.forSource(source));
+
+            assertThat(rules.<Integer>getOutput("count")).isZero();
+            assertThat(rules.<Long>getOutput("big")).isEqualTo(12L);
+        }
+
+        @Test
         @DisplayName("decision table rows must not reuse the ID of another rule")
         void decisionTableRowIdClash() {
             String source = """
