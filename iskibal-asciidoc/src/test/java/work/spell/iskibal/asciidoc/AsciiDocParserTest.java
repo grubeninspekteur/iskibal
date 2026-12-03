@@ -71,7 +71,7 @@ class AsciiDocParserTest {
                 [.facts]
                 |===
                 | Fact name | Type | Description
-                
+
                 | vehicle | Vehicle | The vehicle
                 |===
                 """;
@@ -89,7 +89,7 @@ class AsciiDocParserTest {
                 [.outputs]
                 |===
                 | Output name | Type | Initial value | Description
-                
+
                 | errors | String[] | [] | Error list
                 |===
                 """;
@@ -107,7 +107,7 @@ class AsciiDocParserTest {
                 [.data-table#vehicle-limits]
                 |===
                 | Type | Max Weight
-                
+
                 | Car | 1500
                 | Truck | 5000
                 |===
@@ -124,19 +124,19 @@ class AsciiDocParserTest {
     void parsesCompleteDocument() {
         String adoc = """
                 = Rule Document
-                
+
                 [.imports]
                 ====
                 Vehicle:: org.acme.Vehicle
                 ====
-                
+
                 [.facts]
                 |===
                 | Fact name | Type | Description
-                
+
                 | vehicle | Vehicle | The vehicle to check
                 |===
-                
+
                 .RULE-001: Speed check
                 [source,iskara,.rule]
                 ----
@@ -145,7 +145,7 @@ class AsciiDocParserTest {
                 then:
                     errors add: "Speeding"
                 ----
-                
+
                 .RULE-002: Weight check
                 [source,iskara,.rule]
                 ----
@@ -166,6 +166,62 @@ class AsciiDocParserTest {
     }
 
     @Test
+    void parsesModuleLevelAliasesSharedByDecisionTables() {
+        String adoc = """
+                = Offers
+
+                .ALWAYS: Always applies
+                [source,iskara,.rule]
+                ----
+                when true
+                then result := "none"
+                end
+                ----
+
+                [.decision-table#ADULT_OFFERS]
+                |===
+                | ID | WHEN | THEN
+
+                | h| #`is adult` h| #offer
+                | ADULT_OFFER | * | "adult"
+                |===
+
+                [.decision-table#SENIOR_OFFERS]
+                |===
+                | ID | WHEN | WHEN | THEN
+
+                | h| #`is adult` h| customer.age h| #offer
+                | SENIOR_OFFER | * | >= 65 | "senior"
+                |===
+
+                [.aliases]
+                is adult::
+                +
+                [source,iskara]
+                ----
+                [customer.age >= 18]
+                ----
+                offer::
+                +
+                [source,iskara]
+                ----
+                [:o | result := o]
+                ----
+                """;
+
+        AsciiDocParser.ParseResult result = parser.parse(adoc);
+
+        assertThat(result.isSuccess()).as("%s", result.diagnostics()).isTrue();
+        var tables = result.module().rules().stream().filter(Rule.DecisionTableRule.class::isInstance)
+                .map(Rule.DecisionTableRule.class::cast).toList();
+        assertThat(tables).hasSize(2).allSatisfy(table -> {
+            assertThat(table.aliases()).containsOnlyKeys("is adult", "offer");
+            assertThat(table.rows().getFirst().then()).hasSize(2);
+        });
+        assertThat(tables.get(1).rows().getFirst().when()).hasSize(2);
+    }
+
+    @Test
     void handlesEmptyDocument() {
         String adoc = "";
 
@@ -179,11 +235,11 @@ class AsciiDocParserTest {
     void handlesDocumentWithoutRules() {
         String adoc = """
                 = Documentation
-                
+
                 This is just documentation without any rules.
-                
+
                 == Section
-                
+
                 Some more text.
                 """;
 
@@ -197,18 +253,18 @@ class AsciiDocParserTest {
     void parsesDecisionTableWithExternalizedConditions() {
         String adoc = """
                 = Discount Rules
-                
+
                 [.decision-table#DISCOUNTS]
                 .Customer discounts
                 |===
                 | ID 2+| WHEN | THEN
-                
+
                 | h| #hasBirthday h| age h| discount
-                
+
                 | BIRTHDAY | * | | 10
                 | SENIOR | | >= 65 | 15
                 |===
-                
+
                 [.aliases,for="DISCOUNTS"]
                 hasBirthday::
                 +
@@ -288,7 +344,7 @@ class AsciiDocParserTest {
                 [.facts.outputs,cols="1,1,3"]
                 |===
                 | Fact name | Type | Description
-                
+
                 | vehicleCrossingTheBorder | Vehicle | The vehicle that arrived at the border checkpoint.
                 | prompt | Prompt | Allows to ask the user for input.
                 |===

@@ -12,6 +12,7 @@ IMPORTS     : 'imports' ;
 FACTS       : 'facts' ;
 GLOBALS     : 'globals' ;
 OUTPUTS     : 'outputs' ;
+ALIASES     : 'aliases' ;
 RULE        : 'rule' ;
 TEMPLATE    : 'template' ;
 DECISION    : 'decision' ;

@@ -230,6 +230,67 @@ class IskaraSourceTranslatorTest {
     }
 
     @Test
+    void keepsIskaraCodeInCellsVerbatim() {
+        String adoc = """
+                [.decision-table#RAW]
+                |===
+                | ID | WHEN | WHEN | THEN
+
+                | h| #`quoted alias` h| price * quantity * 2 h| result :=
+                | R1 | * | <= 100 | `odd id`
+                |===
+                """;
+
+        var result = translate(adoc);
+
+        assertThat(result.hasErrors()).isFalse();
+        assertThat(result.source()).contains("| #`quoted alias` | price * quantity * 2 | result := |")
+                .contains("| R1 | * | <= 100 | `odd id` |");
+    }
+
+    @Test
+    void translatesModuleLevelAliasesBeforeEverythingElse() {
+        String adoc = """
+                [.decision-table#T]
+                |===
+                | ID | WHEN | THEN
+
+                | h| #`is adult` h| result :=
+                | R1 | * | "a"
+                |===
+
+                [.aliases]
+                is adult::
+                +
+                [source,iskara]
+                ----
+                [customer.age >= 18]
+                ----
+                inline::
+                customer.age < 10
+
+                [.aliases,for="T"]
+                local::
+                +
+                [source,iskara]
+                ----
+                [true]
+                ----
+                """;
+
+        var result = translate(adoc);
+
+        assertThat(result.hasErrors()).isFalse();
+        assertThat(result.source()).startsWith("""
+                aliases {
+                    `is adult` := [customer.age >= 18]
+                    inline := [customer.age < 10]
+                }
+                """);
+        assertThat(result.source()).contains("} where local := [true]");
+    }
+
+    @Test
     void translatesDecisionTableWithWildcards() {
         String adoc = """
                 [.decision-table#WILDCARDS]

@@ -51,6 +51,7 @@ public final class IskaraTokenTypes {
         TOKEN_MAP.put(IskaraLexer.FACTS, KEYWORD);
         TOKEN_MAP.put(IskaraLexer.GLOBALS, KEYWORD);
         TOKEN_MAP.put(IskaraLexer.OUTPUTS, KEYWORD);
+        TOKEN_MAP.put(IskaraLexer.ALIASES, KEYWORD);
         TOKEN_MAP.put(IskaraLexer.RULE, KEYWORD);
         TOKEN_MAP.put(IskaraLexer.TEMPLATE, KEYWORD);
         TOKEN_MAP.put(IskaraLexer.DECISION, KEYWORD);

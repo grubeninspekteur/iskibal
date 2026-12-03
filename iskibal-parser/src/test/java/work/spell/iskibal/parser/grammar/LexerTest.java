@@ -19,12 +19,12 @@ class LexerTest {
         @Test
         void tokenizesAllKeywords() {
             var tokens = tokenize(
-                    "module imports facts globals outputs rule template decision table data when then else end where let");
+                    "module imports facts globals outputs aliases rule template decision table data when then else end where let");
 
             assertThat(tokens).extracting(Token::getType).containsExactly(IskaraLexer.MODULE, IskaraLexer.IMPORTS,
-                    IskaraLexer.FACTS, IskaraLexer.GLOBALS, IskaraLexer.OUTPUTS, IskaraLexer.RULE, IskaraLexer.TEMPLATE,
-                    IskaraLexer.DECISION, IskaraLexer.TABLE, IskaraLexer.DATA, IskaraLexer.WHEN, IskaraLexer.THEN,
-                    IskaraLexer.ELSE, IskaraLexer.END, IskaraLexer.WHERE, IskaraLexer.LET);
+                    IskaraLexer.FACTS, IskaraLexer.GLOBALS, IskaraLexer.OUTPUTS, IskaraLexer.ALIASES, IskaraLexer.RULE,
+                    IskaraLexer.TEMPLATE, IskaraLexer.DECISION, IskaraLexer.TABLE, IskaraLexer.DATA, IskaraLexer.WHEN,
+                    IskaraLexer.THEN, IskaraLexer.ELSE, IskaraLexer.END, IskaraLexer.WHERE, IskaraLexer.LET);
         }
 
         @Test

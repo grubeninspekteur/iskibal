@@ -80,7 +80,7 @@ The column order matches that of the facts table.
 AsciiDoc tables can hold external data referenced by rules.
 The table's ID is given by the AsciiDoc block ID.
 
-[#vehicle-weight-limits,.data-table]
+[.data-table#vehicle-weight-limits]
 |===
 | Type  | Maximum Weight
 
@@ -97,9 +97,14 @@ Subsequent rows describe individual rules; only cells with content participate i
 
 Aliases referenced in the header using `#alias` may be defined after the table in a definition list with the role `aliases`.
 
+TIP: Write the role before the ID (`[.decision-table#BEST_OFFERS]`).
+AsciiDoc only recognizes the `.role` and `#id` shorthands in the first attribute, so `[#BEST_OFFERS,.decision-table]` would silently drop the role.
+
+Table cells are read verbatim, so Iskara code in them is not subject to AsciiDoc inline formatting: backticks, `*` and `\<=` keep their Iskara meaning.
+
 The decision table from the language reference can be represented as follows:
 
-[#BEST_OFFERS,.decision-table]
+[.decision-table#BEST_OFFERS]
 .Show best offers
 |===
 | ID 2+| WHEN                      2+| THEN
@@ -126,6 +131,19 @@ offerCar::
 ----
 
 Alias bodies use standard Iskara block syntax.
+
+An `aliases` definition list _without_ the `for` attribute declares module-level aliases, which every decision table in the document can reference (see <<Iskara_Language_Reference.adoc#module_aliases,Module-level aliases>>).
+Such a list can be placed anywhere in the document, for example in a glossary section, or shared between documents with `include::`.
+Aliases bound to a table with `for` take precedence over module-level aliases with the same name.
+
+[.aliases]
+has birthday::
++
+[source,iskara]
+----
+[Customer.dateOfBirth = Today]
+----
+
 Aliases that do not receive a cell value use `[ ... ]` (statement block).
 Aliases that receive a cell value as a parameter use `[:param | ... ]` (explicit parameter block).
 See the <<Iskara_Language_Reference.adoc#_blocks,Blocks>> section in the language reference.

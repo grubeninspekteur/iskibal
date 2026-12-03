@@ -653,6 +653,97 @@ class FullParseTest {
         }
     }
 
+    @Nested
+    class ModuleAliases {
+
+        private static final String DECISION_TABLE = """
+                decision table T {
+                | ID | WHEN    | THEN      |
+                |    | #adult  | #category |
+                | -- | ------- | --------- |
+                | R1 | *       | "a"       |
+                }""";
+
+        @Test
+        void inlinesModuleAliasesIntoDecisionTables() {
+            String input = """
+                    aliases {
+                        adult := [customer.age >= 18]
+                        category := [:c | result := c]
+                    }
+                    """ + DECISION_TABLE;
+
+            RuleModule module = parseSuccessfully(input);
+
+            var table = (Rule.DecisionTableRule) module.rules().getFirst();
+            assertThat(table.aliases()).containsOnlyKeys("adult", "category");
+            var row = table.rows().getFirst();
+            assertThat(row.when()).singleElement().isInstanceOf(ExpressionStatement.class);
+            assertThat(row.then()).hasSize(2).first()
+                    .isEqualTo(new Statement.LetStatement("c", new StringLiteral("a")));
+        }
+
+        @Test
+        void tableAliasesShadowModuleAliases() {
+            String input = """
+                    aliases {
+                        adult := [customer.age >= 18]
+                        category := [:c | result := c]
+                    }
+                    """ + DECISION_TABLE + """
+                     where adult := [customer.age >= 21]
+                    """;
+
+            RuleModule module = parseSuccessfully(input);
+
+            var row = ((Rule.DecisionTableRule) module.rules().getFirst()).rows().getFirst();
+            var condition = (Binary) ((ExpressionStatement) row.when().getFirst()).expression();
+            assertThat(condition.right()).isEqualTo(new NumberLiteral(new BigDecimal("21")));
+        }
+
+        @Test
+        void quotedAliasNames() {
+            String input = """
+                    aliases {
+                        `is adult` := [customer.age >= 18]
+                    }
+                    decision table T {
+                    | ID | WHEN         | THEN        |
+                    |    | #`is adult`  | result :=   |
+                    | -- | ------------ | ----------- |
+                    | R1 | *            | "a"         |
+                    }
+                    """;
+
+            RuleModule module = parseSuccessfully(input);
+
+            var row = ((Rule.DecisionTableRule) module.rules().getFirst()).rows().getFirst();
+            assertThat(row.when()).hasSize(1);
+        }
+
+        @Test
+        void undefinedAliasIsAnError() {
+            ParseResult<RuleModule> result = parser.parse(DECISION_TABLE + " where adult := [true]\n");
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getDiagnostics())
+                    .anyMatch(d -> d.message().contains("Undefined alias '#category' in decision table 'T'"));
+        }
+
+        @Test
+        void duplicateModuleAliasIsAnError() {
+            ParseResult<RuleModule> result = parser.parse("""
+                    aliases {
+                        adult := [customer.age >= 18]
+                        adult := [customer.age >= 21]
+                    }
+                    """);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getDiagnostics()).anyMatch(d -> d.message().contains("Duplicate alias 'adult'"));
+        }
+    }
+
     private RuleModule parseSuccessfully(String input) {
         ParseResult<RuleModule> result = parser.parse(input);
         assertThat(result.isSuccess()).as("Parse should succeed but failed with: %s", result.getDiagnostics()).isTrue();

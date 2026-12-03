@@ -23,6 +23,7 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
     private final List<Output> outputs = new ArrayList<>();
     private final List<DataTable> dataTables = new ArrayList<>();
     private final List<Rule> rules = new ArrayList<>();
+    private final Map<String, Block> moduleAliases = new LinkedHashMap<>();
 
     public RuleModuleVisitor(ExpressionVisitor expressionVisitor, IskaraDiagnosticListener diagnostics) {
         this.expressionVisitor = expressionVisitor;
@@ -63,8 +64,24 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
             processGlobalSection(ctx.globalSection());
         } else if (ctx.outputSection() != null) {
             processOutputSection(ctx.outputSection());
+        } else if (ctx.aliasSection() != null) {
+            processAliasSection(ctx.aliasSection());
         } else if (ctx.dataTableDef() != null) {
             processDataTableDef(ctx.dataTableDef());
+        }
+    }
+
+    private void processAliasSection(IskaraParser.AliasSectionContext ctx) {
+        for (var aliasDef : ctx.aliasDefinition()) {
+            String aliasName = expressionVisitor.extractIdentifier(aliasDef.identifier());
+            if (moduleAliases.containsKey(aliasName)) {
+                diagnostics.addError("Duplicate alias '" + aliasName + "'", aliasDef.getStart().getLine(),
+                        aliasDef.getStart().getCharPositionInLine() + 1);
+                continue;
+            }
+            if (expressionVisitor.visit(aliasDef.block()) instanceof Block block) {
+                moduleAliases.put(aliasName, block);
+            }
         }
     }
 
@@ -198,6 +215,23 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
             }
         }
 
+        // Module-level aliases are visible unless shadowed by the table's own
+        // aliases. Referenced module aliases are recorded in the rule so they get
+        // validated like local ones.
+        for (TableVisitor.ColumnDef column : allColumns(structure)) {
+            String aliasName = aliasName(column);
+            if (aliasName == null || aliases.containsKey(aliasName)) {
+                continue;
+            }
+            Block moduleAlias = moduleAliases.get(aliasName);
+            if (moduleAlias != null) {
+                aliases.put(aliasName, moduleAlias);
+            } else {
+                diagnostics.addError("Undefined alias '#" + aliasName + "' in decision table '" + id + "'",
+                        ctx.getStart().getLine(), ctx.getStart().getCharPositionInLine() + 1);
+            }
+        }
+
         // Convert decision table rows to Rule.DecisionTableRule.Row
         List<Rule.DecisionTableRule.Row> rows = new ArrayList<>();
         for (var structRow : structure.rows()) {
@@ -211,6 +245,26 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
         return new Rule.DecisionTableRule(id, description, rows, aliases);
     }
 
+    private static List<TableVisitor.ColumnDef> allColumns(TableVisitor.DecisionTableStructure structure) {
+        List<TableVisitor.ColumnDef> columns = new ArrayList<>(structure.whenColumns());
+        columns.addAll(structure.thenColumns());
+        return columns;
+    }
+
+    /// Returns the alias name referenced by a column header (`#name` or
+    /// ``#`some name` ``), or `null` if the column holds a plain expression.
+    private static String aliasName(TableVisitor.ColumnDef column) {
+        String columnExpr = column.expression();
+        if (!columnExpr.startsWith("#")) {
+            return null;
+        }
+        String aliasName = columnExpr.substring(1);
+        if (aliasName.length() >= 2 && aliasName.startsWith("`") && aliasName.endsWith("`")) {
+            aliasName = aliasName.substring(1, aliasName.length() - 1);
+        }
+        return aliasName;
+    }
+
     private List<Statement> buildDecisionStatements(List<TableVisitor.ColumnDef> columns, List<String> cells,
             Map<String, Block> aliases) {
         List<Statement> statements = new ArrayList<>();
@@ -220,11 +274,8 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
             String columnExpr = columns.get(i).expression();
 
             // Check if column references an alias
-            if (columnExpr.startsWith("#")) {
-                String aliasName = columnExpr.substring(1);
-                if (aliasName.startsWith("`") && aliasName.endsWith("`")) {
-                    aliasName = aliasName.substring(1, aliasName.length() - 1);
-                }
+            String aliasName = aliasName(columns.get(i));
+            if (aliasName != null) {
 
                 // Skip empty cells for aliases, but wildcards mean "invoke with no param"
                 if (cellValue.isEmpty()) {

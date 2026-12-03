@@ -4,10 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import module java.base;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import work.spell.iskibal.testing.CompiledRuleTemplate;
 import work.spell.iskibal.testing.RuleTestBuilder;
 import work.spell.iskibal.testing.RuleTestResult;
 
@@ -252,6 +256,67 @@ class DataTableE2ETest {
             rules.evaluate();
 
             assertThat(rules.<String>getOutput("title")).isEqualTo("Young");
+        }
+
+        @Nested
+        @DisplayName("with module-level aliases")
+        class ModuleLevelAliases {
+
+            private static final String SOURCE = """
+                    facts {
+                        customer: work.spell.iskibal.e2e.Customer
+                    }
+                    outputs {
+                        discount: BigDecimal := 0
+                        category: String := "none"
+                    }
+                    aliases {
+                        `is adult` := [customer.age >= 18]
+                        grant := [:percent | discount := percent]
+                    }
+                    decision table DISCOUNTS {
+                    | ID       | WHEN        | WHEN         | THEN   |
+                    |          | #`is adult` | customer.age | #grant |
+                    | -------- | ----------- | ------------ | ------ |
+                    | ADULT    | *           | < 65         | 10     |
+                    | SENIOR   | *           | >= 65        | 20     |
+                    }
+                    decision table CATEGORIES {
+                    | ID        | WHEN        | THEN        |
+                    |           | #`is adult` | category := |
+                    | --------- | ----------- | ----------- |
+                    | GROWN_UP  | *           | "grown-up"  |
+                    }
+                    decision table STRICT_CATEGORIES {
+                    | ID        | WHEN        | THEN        |
+                    |           | #`is adult` | category := |
+                    | --------- | ----------- | ----------- |
+                    | US_ADULT  | *           | "us-adult"  |
+                    } where `is adult` := [customer.age >= 21]
+                    """;
+
+            private static CompiledRuleTemplate.Success template;
+
+            @BeforeAll
+            static void compileOnce() {
+                var compiled = RuleTestBuilder.forSource(SOURCE).compile();
+                assertThat(compiled).as(() -> compiled.toResult().toString())
+                        .isInstanceOf(CompiledRuleTemplate.Success.class);
+                template = (CompiledRuleTemplate.Success) compiled;
+            }
+
+            @ParameterizedTest(name = "age {0} -> discount {1}, category {2}")
+            @CsvSource({"16, 0, none", "19, 10, grown-up", "30, 10, us-adult", "70, 20, us-adult"})
+            @DisplayName("are shared by all decision tables and can be shadowed")
+            void sharedAndShadowed(int age, BigDecimal discount, String category) throws Exception {
+                var result = template.instantiate(new Customer("Alice", age));
+                assertResultSuccess(result);
+                var rules = result.rules().orElseThrow();
+                rules.evaluate();
+
+                assertThat(rules.<BigDecimal>getOutput("discount")).isEqualByComparingTo(discount);
+                assertThat(rules.<String>getOutput("category")).isEqualTo(category);
+            }
         }
 
         @Test
