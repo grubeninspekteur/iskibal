@@ -52,10 +52,7 @@ class DiagnosticsE2ETest {
         };
 
         var customer = new Customer("Alice", 35);
-        var result = RuleTestBuilder.forSource(SOURCE)
-                .withFact(customer)
-                .withListener(listener)
-                .build();
+        var result = RuleTestBuilder.forSource(SOURCE).withFact(customer).withListener(listener).build();
 
         assertThat(result.isSuccess()).withFailMessage(() -> "Build failed: " + result.getErrors()).isTrue();
         result.rules().orElseThrow().evaluate();
@@ -74,10 +71,7 @@ class DiagnosticsE2ETest {
         };
 
         var customer = new Customer("Bob", 35);
-        var result = RuleTestBuilder.forSource(SOURCE)
-                .withFact(customer)
-                .withListener(listener)
-                .build();
+        var result = RuleTestBuilder.forSource(SOURCE).withFact(customer).withListener(listener).build();
 
         assertThat(result.isSuccess()).withFailMessage(() -> "Build failed: " + result.getErrors()).isTrue();
         result.rules().orElseThrow().evaluate();
@@ -93,10 +87,7 @@ class DiagnosticsE2ETest {
 
         // age 20: not >= 30 (VIP) and not < 18 (YOUNG)
         var customer = new Customer("Charlie", 20);
-        var result = RuleTestBuilder.forSource(SOURCE)
-                .withFact(customer)
-                .withListener(listener)
-                .build();
+        var result = RuleTestBuilder.forSource(SOURCE).withFact(customer).withListener(listener).build();
 
         assertThat(result.isSuccess()).withFailMessage(() -> "Build failed: " + result.getErrors()).isTrue();
         result.rules().orElseThrow().evaluate();
@@ -135,10 +126,7 @@ class DiagnosticsE2ETest {
         };
 
         var customer = new Customer("Dave", 25);
-        var result = RuleTestBuilder.forSource(multiRuleSource)
-                .withFact(customer)
-                .withListener(listener)
-                .build();
+        var result = RuleTestBuilder.forSource(multiRuleSource).withFact(customer).withListener(listener).build();
 
         assertThat(result.isSuccess()).withFailMessage(() -> "Build failed: " + result.getErrors()).isTrue();
         result.rules().orElseThrow().evaluate();

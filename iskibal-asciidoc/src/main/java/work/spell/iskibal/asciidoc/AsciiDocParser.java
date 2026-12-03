@@ -67,14 +67,12 @@ public class AsciiDocParser implements AutoCloseable {
     private static Asciidoctor createAsciidoctor() {
         // Disable JRuby JIT compilation to improve startup time.
         // See https://docs.asciidoctor.org/asciidoctorj/latest/guides/optimization/
-        return runWithTemporarySystemProperties(Map.of(
-                "jruby.compat.version", "RUBY1_9",
-                "jruby.compile.mode", "OFF"
-        ),
+        return runWithTemporarySystemProperties(Map.of("jruby.compat.version", "RUBY1_9", "jruby.compile.mode", "OFF"),
                 Asciidoctor.Factory::create);
     }
 
-    private static <T> T runWithTemporarySystemProperties(Map<String, String> systemProperties, Supplier<T> guardedCode) {
+    private static <T> T runWithTemporarySystemProperties(Map<String, String> systemProperties,
+            Supplier<T> guardedCode) {
         Map<String, String> previousSystemProperties = new HashMap<>();
 
         systemProperties.forEach((name, newValue) -> {
@@ -140,15 +138,13 @@ public class AsciiDocParser implements AutoCloseable {
     public ParseResult parseFile(Path file) {
         try {
             String content = Files.readString(file);
-            Options options = Options.builder()
-                    .baseDir(file.getParent() != null ? file.getParent().toFile() : null)
+            Options options = Options.builder().baseDir(file.getParent() != null ? file.getParent().toFile() : null)
                     .safe(SafeMode.UNSAFE) // Allow includes
                     .build();
             return parse(content, options);
         } catch (IOException e) {
-            return new ParseResult(null,
-                    java.util.List.of(Diagnostic.error("Failed to read file: " + e.getMessage(),
-                            SourceLocation.at(file.toString(), 0, 0))));
+            return new ParseResult(null, java.util.List.of(Diagnostic.error("Failed to read file: " + e.getMessage(),
+                    SourceLocation.at(file.toString(), 0, 0))));
         }
     }
 
@@ -177,8 +173,8 @@ public class AsciiDocParser implements AutoCloseable {
             RuleModule merged = merger.merge(modules);
             return new ParseResult(merged, allDiagnostics);
         } catch (IllegalArgumentException e) {
-            allDiagnostics.add(Diagnostic.error("Merge conflict: " + e.getMessage(),
-                    SourceLocation.at("<merged>", 0, 0)));
+            allDiagnostics
+                    .add(Diagnostic.error("Merge conflict: " + e.getMessage(), SourceLocation.at("<merged>", 0, 0)));
             return new ParseResult(null, allDiagnostics);
         }
     }
@@ -211,8 +207,7 @@ public class AsciiDocParser implements AutoCloseable {
 
         /// Returns true if there are any errors in the diagnostics.
         public boolean hasErrors() {
-            return diagnostics.stream()
-                    .anyMatch(d -> d.severity() == Diagnostic.Severity.ERROR);
+            return diagnostics.stream().anyMatch(d -> d.severity() == Diagnostic.Severity.ERROR);
         }
     }
 }

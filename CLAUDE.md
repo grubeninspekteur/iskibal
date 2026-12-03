@@ -76,7 +76,9 @@ Use JEP 467 Markdown documentation comments (`///`) instead of traditional Javad
 
 ## Code Formatting
 
-The project uses Spotless with Eclipse JDT formatter. Code is automatically formatted on commit via a git hook.
+The project uses Spotless with Eclipse JDT formatter. Staged Java files are automatically formatted on commit via a git hook.
+
+The Eclipse formatter crashes on Markdown doc comments (`///`) on enum constants; files containing them are excluded in the Spotless configuration of the parent POM.
 
 ```bash
 # Setup git hooks (run once after cloning)

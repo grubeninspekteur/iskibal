@@ -72,9 +72,8 @@ public class AsciiDocRuleModuleBuilder {
         String iskaraSource = translation.source();
         if (iskaraSource.isBlank()) {
             // Empty document — return empty module
-            RuleModule emptyModule = new RuleModule.Default(
-                    java.util.List.of(), java.util.List.of(), java.util.List.of(),
-                    java.util.List.of(), java.util.List.of(), java.util.List.of());
+            RuleModule emptyModule = new RuleModule.Default(java.util.List.of(), java.util.List.of(),
+                    java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of());
             return new BuildResult(emptyModule, translation.diagnostics());
         }
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 #
-# Pre-commit hook that runs Spotless to format code automatically.
-# Formatted files are re-added to the commit.
+# Pre-commit hook that formats the staged Java files with Spotless and
+# re-adds them to the commit. Other files are left untouched.
 
 # Determine the correct Maven wrapper command
 if [ -f "mvnw.cmd" ] && command -v cmd.exe >/dev/null 2>&1; then
@@ -12,16 +12,25 @@ else
     MVN="mvn"
 fi
 
-echo "Formatting code with Spotless..."
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR -- '*.java')
+if [ -z "$STAGED" ]; then
+    exit 0
+fi
 
-$MVN spotless:apply -q
+# Spotless expects a comma-separated list of regular expressions matching
+# absolute paths.
+FILES=$(printf '%s\n' "$STAGED" | sed -e 's/[][\.*^$()+?{}|]/\\&/g' -e 's/^/.*/' | paste -sd, -)
 
-if [ $? -ne 0 ]; then
+echo "Formatting staged Java files with Spotless..."
+
+if ! $MVN spotless:apply -q -DspotlessFiles="$FILES"; then
     echo "Spotless formatting failed!"
     exit 1
 fi
 
-# Re-add any files that were reformatted
-git add -u
+# Re-add the formatted files
+printf '%s\n' "$STAGED" | while IFS= read -r file; do
+    git add -- "$file"
+done
 
 exit 0
