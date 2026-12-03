@@ -51,20 +51,24 @@ public final class DeclarationValidator {
             }
         }
 
-        // Check rule IDs for duplicates
+        // Rule IDs must be unique across the entire module, including the rules
+        // created by decision table rows.
         Set<String> ruleIds = new HashSet<>();
         for (Rule rule : module.rules()) {
             if (!ruleIds.add(rule.id())) {
                 diagnostics.add(SemanticDiagnostic.error("Duplicate rule ID", rule.id()));
             }
-
-            // Check decision table row IDs for duplicates within the rule
+        }
+        for (Rule rule : module.rules()) {
             if (rule instanceof Rule.DecisionTableRule dtr) {
                 Set<String> rowIds = new HashSet<>();
                 for (Rule.DecisionTableRule.Row row : dtr.rows()) {
                     if (!rowIds.add(row.id())) {
                         diagnostics.add(SemanticDiagnostic
                                 .error("Duplicate row ID in decision table rule '" + dtr.id() + "'", row.id()));
+                    } else if (!row.id().equals(dtr.id()) && !ruleIds.add(row.id())) {
+                        diagnostics.add(SemanticDiagnostic.error(
+                                "Decision table '" + dtr.id() + "' row ID conflicts with another rule ID", row.id()));
                     }
                 }
             }

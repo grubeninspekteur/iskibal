@@ -275,13 +275,13 @@ public final class ExpressionGenerator {
                     yield generateAtAccess(receiver, arg);
                 }
                 case "contains" -> {
-                    if (hasTypeInfo()) {
-                        JavaType rcvType = getType(receiverExpr);
-                        if (rcvType != null && rcvType.isMap()) {
-                            yield receiver + ".containsKey(" + arg + ")";
-                        }
+                    // Receivers known not to be collections or maps (e.g. strings or
+                    // domain objects) use their own contains method. Everything else
+                    // goes through the numeric-aware runtime helper.
+                    if (receiverType != null && !isCollection && !isMap) {
+                        yield receiver + ".contains(" + arg + ")";
                     }
-                    yield receiver + ".contains(" + arg + ")";
+                    yield "containsValue(" + receiver + ", " + arg + ")";
                 }
                 case "and" -> receiver + " && " + arg;
                 case "or" -> receiver + " || " + arg;
@@ -343,12 +343,13 @@ public final class ExpressionGenerator {
                 yield "addNumeric(" + left + ", " + right + ")";
             }
             case MINUS -> "subtractNumeric(" + left + ", " + right + ")";
-            case MULTIPLY -> "multiplyNumeric(" + left + ", " + right + ")";
-            case DIVIDE -> "divideNumeric(" + left + ", " + right + ")";
-            case GREATER_THAN -> "compareNumeric(" + left + ", " + right + ") > 0";
-            case GREATER_EQUALS -> "compareNumeric(" + left + ", " + right + ") >= 0";
-            case LESS_THAN -> "compareNumeric(" + left + ", " + right + ") < 0";
-            case LESS_EQUALS -> "compareNumeric(" + left + ", " + right + ") <= 0";
+            case MULTIPLY ->
+                "multiplyNumeric(" + left + ", " + right + ", " + ModuleGenerator.MATH_CONTEXT_CONSTANT + ")";
+            case DIVIDE -> "divideNumeric(" + left + ", " + right + ", " + ModuleGenerator.MATH_CONTEXT_CONSTANT + ")";
+            case GREATER_THAN -> "greaterThan(" + left + ", " + right + ")";
+            case GREATER_EQUALS -> "greaterOrEqual(" + left + ", " + right + ")";
+            case LESS_THAN -> "lessThan(" + left + ", " + right + ")";
+            case LESS_EQUALS -> "lessOrEqual(" + left + ", " + right + ")";
         };
     }
 
@@ -688,19 +689,13 @@ public final class ExpressionGenerator {
     private Expression rewriteImplicitItExpression(Expression expr) {
         return switch (expr) {
             case Identifier id -> new Navigation(new Identifier("it"), List.of(id.name()));
-            case Binary bin -> new Binary(
-                rewriteImplicitItExpression(bin.left()),
-                bin.operator(),
-                bin.right()
-            );
-            case UnaryMessage um -> new UnaryMessage(
-                rewriteImplicitItExpression(um.receiver()),
-                um.selector()
-            );
-            case Navigation nav -> new Navigation(
-                rewriteImplicitItExpression(nav.receiver()),
-                nav.names()
-            );
+            case Binary bin -> new Binary(rewriteImplicitItExpression(bin.left()), bin.operator(), bin.right());
+            case UnaryMessage um -> new UnaryMessage(rewriteImplicitItExpression(um.receiver()), um.selector());
+            case Navigation nav -> new Navigation(rewriteImplicitItExpression(nav.receiver()), nav.names());
+            // Only the receiver refers to `it`; keyword arguments are evaluated in
+            // the enclosing scope.
+            case KeywordMessage km -> new KeywordMessage(rewriteImplicitItExpression(km.receiver()), km.parts());
+            case DefaultMessage dm -> new DefaultMessage(rewriteImplicitItExpression(dm.receiver()));
             default -> expr;
         };
     }

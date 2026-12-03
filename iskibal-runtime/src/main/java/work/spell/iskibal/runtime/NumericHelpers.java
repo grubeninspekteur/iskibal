@@ -72,6 +72,86 @@ public final class NumericHelpers {
         return toBigDecimal(left).compareTo(toBigDecimal(right));
     }
 
+    /// Compares two values for ordering.
+    ///
+    /// Numeric values of any type are compared by their decimal value. Other
+    /// values are compared via [Comparable#compareTo(Object)] if the left operand
+    /// is comparable to the right one (for example two strings, two
+    /// `LocalDate`s, or two constants of the same enum).
+    ///
+    /// @param left
+    ///            the left operand, must not be `null`
+    /// @param right
+    ///            the right operand, must not be `null`
+    /// @return negative if left < right, zero if equal, positive if left > right
+    /// @throws IllegalArgumentException
+    ///             if the values cannot be compared with each other
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static int compareValues(Object left, Object right) {
+        if (isNumeric(left) && isNumeric(right)) {
+            return compareNumeric(left, right);
+        }
+        if (left instanceof Comparable comparable && left.getClass().isInstance(right)) {
+            return comparable.compareTo(right);
+        }
+        if (right instanceof Comparable comparable && right.getClass().isInstance(left)) {
+            return -comparable.compareTo(left);
+        }
+        throw new IllegalArgumentException("Cannot compare " + describe(left) + " with " + describe(right));
+    }
+
+    /// Evaluates `left > right`. Returns `false` if either operand is `null`.
+    ///
+    /// @param left
+    ///            the left operand
+    /// @param right
+    ///            the right operand
+    /// @return whether left is greater than right
+    /// @see #compareValues(Object, Object)
+    public static boolean greaterThan(Object left, Object right) {
+        return left != null && right != null && compareValues(left, right) > 0;
+    }
+
+    /// Evaluates `left >= right`. Returns `false` if either operand is `null`.
+    ///
+    /// @param left
+    ///            the left operand
+    /// @param right
+    ///            the right operand
+    /// @return whether left is greater than or equal to right
+    /// @see #compareValues(Object, Object)
+    public static boolean greaterOrEqual(Object left, Object right) {
+        return left != null && right != null && compareValues(left, right) >= 0;
+    }
+
+    /// Evaluates `left < right`. Returns `false` if either operand is `null`.
+    ///
+    /// @param left
+    ///            the left operand
+    /// @param right
+    ///            the right operand
+    /// @return whether left is less than right
+    /// @see #compareValues(Object, Object)
+    public static boolean lessThan(Object left, Object right) {
+        return left != null && right != null && compareValues(left, right) < 0;
+    }
+
+    /// Evaluates `left <= right`. Returns `false` if either operand is `null`.
+    ///
+    /// @param left
+    ///            the left operand
+    /// @param right
+    ///            the right operand
+    /// @return whether left is less than or equal to right
+    /// @see #compareValues(Object, Object)
+    public static boolean lessOrEqual(Object left, Object right) {
+        return left != null && right != null && compareValues(left, right) <= 0;
+    }
+
+    private static String describe(Object value) {
+        return value == null ? "null" : value.getClass().getName() + " '" + value + "'";
+    }
+
     /// Adds two numeric values.
     ///
     /// @param left
@@ -94,26 +174,39 @@ public final class NumericHelpers {
         return toBigDecimal(left).subtract(toBigDecimal(right));
     }
 
-    /// Multiplies two numeric values.
+    /// Multiplies two numeric values, rounding the result according to the given
+    /// math context.
     ///
     /// @param left
     ///            the left operand
     /// @param right
     ///            the right operand
+    /// @param mathContext
+    ///            precision and rounding mode of the result
     /// @return the product as BigDecimal
-    public static BigDecimal multiplyNumeric(Object left, Object right) {
-        return toBigDecimal(left).multiply(toBigDecimal(right));
+    public static BigDecimal multiplyNumeric(Object left, Object right, MathContext mathContext) {
+        return toBigDecimal(left).multiply(toBigDecimal(right), mathContext);
     }
 
-    /// Divides two numeric values.
+    /// Divides two numeric values, rounding the result according to the given
+    /// math context.
+    ///
+    /// Trailing zeros of the quotient are removed down to the scale an exact
+    /// division would have produced, so `10 / 4` yields `2.5` rather than
+    /// `2.500000000000000000000000000000000`.
     ///
     /// @param left
     ///            the left operand
     /// @param right
     ///            the right operand
+    /// @param mathContext
+    ///            precision and rounding mode of the result
     /// @return the quotient as BigDecimal
-    public static BigDecimal divideNumeric(Object left, Object right) {
-        return toBigDecimal(left).divide(toBigDecimal(right));
+    /// @throws ArithmeticException
+    ///             if `right` is zero, or the math context has unlimited precision
+    ///             and the exact quotient has a non-terminating decimal expansion
+    public static BigDecimal divideNumeric(Object left, Object right, MathContext mathContext) {
+        return toBigDecimal(left).divide(toBigDecimal(right), mathContext);
     }
 
     /// Converts a numeric value to int. Uses exact conversion for BigDecimal.

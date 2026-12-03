@@ -63,10 +63,21 @@ NOTE: The rule model represents numbers as the `java.lang.BigDecimal` type.
 This ensures divisions like `2/3` do not produce surprising results, and calculations are correct for monetary amounts (no issues with floating point arithmetics).
 The rule engine _should_ allow setting the precision and round mode for divisions and multiplications, so there is no error when operating on infinite decimals.
 
+The Java rule compiler rounds division and multiplication results to 34 significant digits using `HALF_EVEN` rounding by default (IEEE 754 `decimal128`).
+Both can be configured, see the `decimalPrecision` and `roundingMode` options of the Maven plugin.
+
 CAUTION: Numbers are parsed using the locale active during rule source parsing.
 So, `10.50` would be the decimal 10.50 in a locale like English, but would have to be written as `10,50` in a German locale.
 This behavior makes it easier for business people to understand the rules.
 The locale can be set for the parser.
+
+===== Comparisons
+
+Numbers support the comparison operators `<`, `\<=`, `>`, and `>=`.
+These operators also work for any other values that have a natural order in the target language, such as strings (lexicographic order), dates and times (chronological order), or enumeration constants.
+
+If either side of a comparison is `null`, the comparison is false.
+This complements <<_null_safe_navigation,null safe navigation>>: `passport.address.zip > 5` simply does not match if `address` is null, instead of producing an error.
 
 ==== Strings
 
@@ -168,6 +179,8 @@ For dictionaries, a block with two arguments will get a key and a value; a block
 
 |contains: <element>
 |True if the element is contained in the collection, false otherwise.
+For dictionaries, the keys are searched.
+Numbers are compared by value, so `#{1, 2, 3} contains: 2` is true regardless of the numeric type of the element.
 
 | sum
 | (For `Number` collections only) +

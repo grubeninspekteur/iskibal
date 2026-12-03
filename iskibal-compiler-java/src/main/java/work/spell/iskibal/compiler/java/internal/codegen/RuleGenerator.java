@@ -29,7 +29,7 @@ public final class RuleGenerator {
     }
 
     private void generateSimpleRule(Rule.SimpleRule rule, RuleClassWriter writer) {
-        String description = rule.description().isEmpty() ? rule.id() : rule.description();
+        String description = displayName(rule);
         writer.ruleMethod(toMethodName(rule.id()), description, body -> {
             if (!rule.when().isEmpty()) {
                 writeLetStatements(rule.when(), body);
@@ -67,8 +67,7 @@ public final class RuleGenerator {
         int rowIndex = 0;
         for (DataTable.Row row : table.rows()) {
             String methodName = toMethodName(rule.id()) + "_" + rowIndex;
-            String description = (rule.description().isEmpty() ? rule.id() : rule.description())
-                    + " (row " + (rowIndex + 1) + ")";
+            String description = displayName(rule) + " (row " + (rowIndex + 1) + ")";
             String rowId = rule.id() + "_" + rowIndex;
             rowIndex++;
 
@@ -149,6 +148,13 @@ public final class RuleGenerator {
         }
     }
 
+    /// Returns the rule's description, falling back to its ID when no (or an
+    /// empty) description was provided.
+    private static String displayName(Rule rule) {
+        String description = rule.description();
+        return description == null || description.isBlank() ? rule.id() : description;
+    }
+
     private static String toMethodName(String ruleId) {
         return "rule_" + ruleId.replaceAll("[^a-zA-Z0-9_]", "_");
     }
@@ -162,8 +168,7 @@ public final class RuleGenerator {
                 if (table == null || table.rows().isEmpty()) {
                     yield List.of();
                 }
-                yield IntStream.range(0, table.rows().size())
-                        .mapToObj(i -> toMethodName(tr.id()) + "_" + i).toList();
+                yield IntStream.range(0, table.rows().size()).mapToObj(i -> toMethodName(tr.id()) + "_" + i).toList();
             }
             case Rule.DecisionTableRule dtr -> dtr.rows().stream().map(row -> toMethodName(row.id())).toList();
         };
