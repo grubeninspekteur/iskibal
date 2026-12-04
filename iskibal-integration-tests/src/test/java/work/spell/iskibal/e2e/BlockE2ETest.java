@@ -24,8 +24,7 @@ class BlockE2ETest {
 
         @BeforeEach
         void setUp() {
-            var items = List.of(
-                    new CartItem("Apple", new BigDecimal("1.50"), true),
+            var items = List.of(new CartItem("Apple", new BigDecimal("1.50"), true),
                     new CartItem("Banana", new BigDecimal("0.75"), false),
                     new CartItem("Cherry", new BigDecimal("3.00"), true));
             cart = new ShoppingCart(items);
@@ -149,8 +148,7 @@ class BlockE2ETest {
 
         @BeforeEach
         void setUp() {
-            var items = List.of(
-                    new CartItem("Apple", new BigDecimal("1.50"), true),
+            var items = List.of(new CartItem("Apple", new BigDecimal("1.50"), true),
                     new CartItem("Banana", new BigDecimal("0.75"), false),
                     new CartItem("Cherry", new BigDecimal("3.00"), true));
             cart = new ShoppingCart(items);
@@ -269,8 +267,7 @@ class BlockE2ETest {
         @Test
         @DisplayName("Block with navigation expression")
         void blockWithNavigationExpression() throws Exception {
-            var items = List.of(
-                    new CartItem("Apple", new BigDecimal("1.50"), true),
+            var items = List.of(new CartItem("Apple", new BigDecimal("1.50"), true),
                     new CartItem("Banana", new BigDecimal("0.75"), false));
             var cart = new ShoppingCart(items);
 
@@ -300,8 +297,7 @@ class BlockE2ETest {
         @Test
         @DisplayName("Block with arithmetic in body")
         void blockWithArithmeticExpression() throws Exception {
-            var items = List.of(
-                    new CartItem("Apple", new BigDecimal("1.50"), true),
+            var items = List.of(new CartItem("Apple", new BigDecimal("1.50"), true),
                     new CartItem("Banana", new BigDecimal("0.75"), false));
             var cart = new ShoppingCart(items);
 
@@ -352,8 +348,7 @@ class BlockE2ETest {
                     end
                     """;
 
-            var items = List.of(
-                    new CartItem("Apple", new BigDecimal("1.50"), true),
+            var items = List.of(new CartItem("Apple", new BigDecimal("1.50"), true),
                     new CartItem("Banana", new BigDecimal("0.75"), false));
             var cart = new ShoppingCart(items);
 

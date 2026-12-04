@@ -27,6 +27,7 @@ public interface RuleListener {
 
     /// Creates a [RuleListener] that drops all events.
     static RuleListener noOp() {
-        return _ -> {};
+        return _ -> {
+        };
     }
 }

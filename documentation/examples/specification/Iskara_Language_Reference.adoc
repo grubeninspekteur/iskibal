@@ -6,8 +6,6 @@ For embedding Iskara in AsciiDoc and therefore externalizing blocks, see <<Ascii
 The main audience of this document are application developers and rule compiler designers.
 The document assumes familiarities with programming concepts.
 
-// TODO we probably need a way to construct new objects
-
 == Rule Engine Semantics
 
 Iskara is not a rule engine.
@@ -63,10 +61,21 @@ NOTE: The rule model represents numbers as the `java.lang.BigDecimal` type.
 This ensures divisions like `2/3` do not produce surprising results, and calculations are correct for monetary amounts (no issues with floating point arithmetics).
 The rule engine _should_ allow setting the precision and round mode for divisions and multiplications, so there is no error when operating on infinite decimals.
 
+The Java rule compiler rounds division and multiplication results to 34 significant digits using `HALF_EVEN` rounding by default (IEEE 754 `decimal128`).
+Both can be configured, see the `decimalPrecision` and `roundingMode` options of the Maven plugin.
+
 CAUTION: Numbers are parsed using the locale active during rule source parsing.
 So, `10.50` would be the decimal 10.50 in a locale like English, but would have to be written as `10,50` in a German locale.
 This behavior makes it easier for business people to understand the rules.
 The locale can be set for the parser.
+
+===== Comparisons
+
+Numbers support the comparison operators `<`, `\<=`, `>`, and `>=`.
+These operators also work for any other values that have a natural order in the target language, such as strings (lexicographic order), dates and times (chronological order), or enumeration constants.
+
+If either side of a comparison is `null`, the comparison is false.
+This complements <<_null_safe_navigation,null safe navigation>>: `passport.address.zip > 5` simply does not match if `address` is null, instead of producing an error.
 
 ==== Strings
 
@@ -168,6 +177,8 @@ For dictionaries, a block with two arguments will get a key and a value; a block
 
 |contains: <element>
 |True if the element is contained in the collection, false otherwise.
+For dictionaries, the keys are searched.
+Numbers are compared by value, so `#{1, 2, 3} contains: 2` is true regardless of the numeric type of the element.
 
 | sum
 | (For `Number` collections only) +
@@ -361,6 +372,43 @@ Use `passengers size` instead.
 All navigational operations _must_ be null-guarded by the rule compiler / rule engine.
 For example, given the expression `passport.address.street`, if `address` is null, the expression is terminated early and resolved to `null`.
 
+[[types_and_objects]]
+=== Types and objects
+
+The alias of an <<imports,imported type>> can be sent messages.
+This is how rules create new objects, call static methods and read constants:
+
+[source,iskara]
+----
+imports {
+  LocalDate := java.time.LocalDate
+  Money := org.acme.Money
+  Status := org.acme.OrderStatus
+}
+
+// ...
+then
+  let today := LocalDate now                   // static method without parameters
+  let deadline := LocalDate parse: "2025-12-31" // static method with a parameter
+  let empty := Money new                        // object construction
+  let price := Money new: 10 currency: "EUR"    // object construction with parameters
+  order.status := Status.SHIPPED                // constant / enum constant
+----
+
+* `new` constructs a new object.
+  With parameters, the keywords after `new:` are labels for the reader only; the values are passed to the constructor in order.
+* Any other message is a static method call, using the usual naming rules for <<_messages,messages>> with multiple parameters.
+* Navigation on a type reads a constant (a static field).
+  Further navigation and messages apply to the constant's value, e.g. `Money.ZERO.amount`.
+
+A type can only be used as the receiver of a message or navigation.
+Using it as a value (`x := LocalDate`) or assigning to one of its constants is an error.
+Facts, globals, outputs, data tables, local variables and block parameters must not reuse the name of an import alias, so it is always clear whether a name refers to a type or a value.
+
+NOTE: Note to rule compiler implementors: Many existing APIs, like Java's, use positional parameters instead of multi-keyword method names.
+If the compiler knows the target type and the concatenated method name (e.g. `ofMonthDay` for `LocalDate of: 2024 month: 2 day: 29`) does not exist, it should fall back to a method named after the first keyword with the same number of parameters (`LocalDate.of(2024, 2, 29)`).
+Since Iskara numbers are arbitrary-precision decimals, number arguments should be converted to the numeric parameter types of the target method.
+
 === Tables
 
 For <<data_tables>> and <<decision_tables>>, tables are specified using https://www.markdownguide.org/extended-syntax/#tables[Markdown Tables]:
@@ -369,6 +417,9 @@ For <<data_tables>> and <<decision_tables>>, tables are specified using https://
 ----
 | Age |
 ----
+
+Each table cell holds an expression, so text must be quoted (`"car"`, not `car`).
+A cell that is not a valid expression is an error.
 
 == Components of an Iskara Rule Unit
 
@@ -394,13 +445,14 @@ A rule module header contains optional preamble sections, as well as one or more
 
 Preamble sections are always enclosed by curly braces.
 Preamble sections can only occur once.
-These preamble sections exist: <<imports>>, <<facts>>, <<outputs>>, and <<globals>>.
+These preamble sections exist: <<imports>>, <<facts>>, <<outputs>>, <<globals>>, and <<module_aliases>>.
 
 [[imports]]
 ==== Imports (`imports`)
 
 Imports declare type aliases for facts, globals, and outputs preamble sections.
 This keeps the remainder of the rule module free of technical identifiers.
+Rules can also use the aliases to create objects, call static methods and read constants, see <<types_and_objects>>.
 
 [source,iskara]
 ----
@@ -689,7 +741,6 @@ It is up to the rule compiler or engine how to implement a template rule, but ea
 === Decision Tables
 
 Often you want to reuse conditionals in a clear and concise way.
-// TODO Iskara does not (yet) have a way of declaring conditionals in the rule module preamble, but it would be useful.
 This is where decision tables shine.
 They define multiple rules in a structured way.
 Here's an example:
@@ -743,6 +794,41 @@ When an alias has a parameter, the cell value is bound directly to that paramete
 
 NOTE: The shorthand block syntax `[| ...]` is for blocks with an _implicit_ parameter named `it` (used with collection operations like `where:` and `each:`).
 For decision table aliases that don't need the cell value, use `[ ... ]` without the pipe.
+
+Referencing an alias that is defined neither in the table's `where` section nor in the module's <<module_aliases,`aliases` section>> is an error.
+
+[[module_aliases]]
+==== Module-level aliases (`aliases`)
+
+Conditions and actions are frequently shared by several decision tables, for example "the customer is an adult".
+Instead of repeating them in every `where` section, declare them once in the `aliases` preamble section.
+Every decision table of the rule module can reference them in its header.
+
+[source,iskara]
+----
+aliases {
+  `is adult` := [Customer.age >= 18]
+  grant := [:percent | Discount := percent]
+}
+
+decision table DISCOUNTS {
+| ID     | WHEN        | WHEN         | THEN   |
+|        | #`is adult` | Customer.age | #grant |
+| ------ | ----------- | ------------ | ------ |
+| ADULT  | *           | < 65         | 10     |
+| SENIOR | *           | >= 65        | 20     |
+}
+
+decision table US_DISCOUNTS {
+| ID       | WHEN        | THEN   |
+|          | #`is adult` | #grant |
+| -------- | ----------- | ------ |
+| US_ADULT | *           | 15     |
+} where `is adult` := [Customer.age >= 21]
+----
+
+Aliases in a table's `where` section shadow module-level aliases with the same name, as `US_DISCOUNTS` shows.
+Alias names must be unique within the `aliases` section.
 
 The above decision table is equivalent to these rules:
 

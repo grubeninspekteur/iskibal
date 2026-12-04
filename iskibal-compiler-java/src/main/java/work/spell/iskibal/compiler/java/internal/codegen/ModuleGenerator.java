@@ -25,8 +25,7 @@ public final class ModuleGenerator {
             writer.packageDecl(options.packageName());
         }
 
-        writer.importLine("java.math.BigDecimal")
-                .importLine("java.util.Objects")
+        writer.importLine("java.math.BigDecimal").importLine("java.util.Objects")
                 .importLine("static work.spell.iskibal.runtime.NumericHelpers.*")
                 .importLine("static work.spell.iskibal.runtime.CollectionHelpers.*");
         if (options.diagnosticsEnabled()) {
@@ -39,9 +38,6 @@ public final class ModuleGenerator {
         writer.blankLine();
 
         writer.beginClass(options.className());
-
-        generateFields(writer, module);
-        generateConstructor(writer, module);
 
         Set<String> globalNames = new HashSet<>();
         for (Global g : module.globals()) {
@@ -62,7 +58,11 @@ public final class ModuleGenerator {
         }
 
         ExpressionGenerator exprGen = new ExpressionGenerator(options, globalNames, outputNames, outputTypes,
-                typeVisitor);
+                typeVisitor, typeAliases(module));
+
+        generateFields(writer, module);
+        generateConstructor(writer, module, exprGen);
+
         StatementGenerator stmtGen = new StatementGenerator(exprGen);
         RuleGenerator ruleGen = new RuleGenerator(stmtGen, exprGen, options);
 
@@ -77,7 +77,16 @@ public final class ModuleGenerator {
         return writer.build();
     }
 
+    /// Name of the generated constant holding the math context for division and
+    /// multiplication. Iskara identifiers cannot start with an underscore, so this
+    /// cannot clash with user-declared names.
+    static final String MATH_CONTEXT_CONSTANT = "__MATH_CONTEXT";
+
     private void generateFields(RuleClassWriter writer, RuleModule module) {
+        MathContext mc = options.mathContext();
+        writer.constant("java.math.MathContext", MATH_CONTEXT_CONSTANT, "new java.math.MathContext(" + mc.getPrecision()
+                + ", java.math.RoundingMode." + mc.getRoundingMode().name() + ")");
+        writer.blankLine();
         for (Fact fact : module.facts()) {
             writer.finalField(fact.type(), JavaIdentifiers.sanitize(fact.name()));
         }
@@ -115,9 +124,8 @@ public final class ModuleGenerator {
             StringBuilder value = new StringBuilder("java.util.Map.ofEntries(\n");
             for (int i = 0; i < table.rows().size(); i++) {
                 DataTable.Row row = table.rows().get(i);
-                value.append("\t\t\tjava.util.Map.entry(")
-                        .append(exprGen.generate(row.values().get(keyCol))).append(", ")
-                        .append(exprGen.generate(row.values().get(valueCol))).append(")");
+                value.append("\t\t\tjava.util.Map.entry(").append(exprGen.generate(row.values().get(keyCol)))
+                        .append(", ").append(exprGen.generate(row.values().get(valueCol))).append(")");
                 if (i < table.rows().size() - 1) {
                     value.append(",");
                 }
@@ -147,23 +155,19 @@ public final class ModuleGenerator {
                 value.append("\n");
             }
             value.append("\t\t)");
-            writer.finalFieldWithValue("java.util.List<java.util.Map<String, Object>>", table.id(),
-                    value.toString());
+            writer.finalFieldWithValue("java.util.List<java.util.Map<String, Object>>", table.id(), value.toString());
         }
     }
 
-    private void generateConstructor(RuleClassWriter writer, RuleModule module) {
-        Set<String> globalNames = new HashSet<>();
-        for (Global g : module.globals()) {
-            globalNames.add(g.name());
+    private static Map<String, String> typeAliases(RuleModule module) {
+        Map<String, String> typeAliases = new HashMap<>();
+        for (Import imp : module.imports()) {
+            typeAliases.put(imp.alias(), imp.type());
         }
-        Set<String> outputNames = new HashSet<>();
-        for (Output o : module.outputs()) {
-            outputNames.add(o.name());
-        }
+        return typeAliases;
+    }
 
-        ExpressionGenerator exprGen = new ExpressionGenerator(options, globalNames, outputNames);
-
+    private void generateConstructor(RuleClassWriter writer, RuleModule module, ExpressionGenerator exprGen) {
         List<String> params = new ArrayList<>();
         for (Fact fact : module.facts()) {
             params.add(fact.type() + " " + JavaIdentifiers.sanitize(fact.name()));
@@ -190,7 +194,7 @@ public final class ModuleGenerator {
             for (Output output : module.outputs()) {
                 if (output.initialValue() != null) {
                     body.assign("this." + JavaIdentifiers.sanitize(output.name()),
-                            exprGen.generate(output.initialValue()));
+                            exprGen.generateCoerced(output.initialValue(), output.type()));
                 }
             }
         });

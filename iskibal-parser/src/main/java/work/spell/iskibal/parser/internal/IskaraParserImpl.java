@@ -60,6 +60,11 @@ public class IskaraParserImpl implements Parser {
             RuleModuleVisitor ruleModuleVisitor = new RuleModuleVisitor(expressionVisitor, diagnosticListener);
             RuleModule ruleModule = ruleModuleVisitor.visit(parseTree);
 
+            // Visitors report semantic parse errors (e.g. undefined aliases)
+            if (diagnosticListener.hasErrors()) {
+                return new ParseResult.Failure<>(diagnosticListener.getDiagnostics());
+            }
+
             // Return result with any warnings
             List<Diagnostic> warnings = diagnosticListener.getDiagnostics().stream()
                     .filter(d -> d.severity() != Diagnostic.Severity.ERROR).toList();

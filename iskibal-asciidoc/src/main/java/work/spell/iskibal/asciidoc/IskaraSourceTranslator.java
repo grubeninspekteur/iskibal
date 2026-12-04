@@ -53,6 +53,9 @@ public class IskaraSourceTranslator {
         diagnostics.clear();
         StringBuilder sb = new StringBuilder();
 
+        // Module-level aliases may be defined anywhere in the document, but must
+        // precede the rules in the Iskara source.
+        translateModuleAliases(document, sb);
         translateBlocks(document, document, sb);
 
         return new TranslationResult(sb.toString(), List.copyOf(diagnostics));
@@ -128,7 +131,7 @@ public class IskaraSourceTranslator {
                                 String alias = parts[0].trim();
                                 String type = parts[1].trim();
                                 if (!alias.isBlank() && !type.isBlank()) {
-                                    entries.add(new String[] { alias, type });
+                                    entries.add(new String[]{alias, type});
                                 }
                             }
                         }
@@ -151,7 +154,7 @@ public class IskaraSourceTranslator {
             String alias = extractTermText(entry);
             String type = extractDescriptionText(entry);
             if (alias != null && type != null && !alias.isBlank() && !type.isBlank()) {
-                entries.add(new String[] { alias.trim(), type.trim() });
+                entries.add(new String[]{alias.trim(), type.trim()});
             }
         }
     }
@@ -169,7 +172,8 @@ public class IskaraSourceTranslator {
     /// Translates a `name: type` declaration table (facts or globals) to Iskara source.
     private void translateNameTypeSection(String keyword, Table table, StringBuilder sb) {
         List<Row> bodyRows = table.getBody();
-        if (bodyRows == null || bodyRows.isEmpty()) return;
+        if (bodyRows == null || bodyRows.isEmpty())
+            return;
 
         sb.append("\n").append(keyword).append(" {\n");
         for (Row row : bodyRows) {
@@ -177,7 +181,8 @@ public class IskaraSourceTranslator {
             if (cells.size() >= 2) {
                 String name = getCellText(cells.get(0)).trim();
                 String type = getCellText(cells.get(1)).trim();
-                if (name.isBlank() || type.isBlank()) continue;
+                if (name.isBlank() || type.isBlank())
+                    continue;
 
                 sb.append("  ").append(name).append(": ").append(type);
                 if (cells.size() > 2) {
@@ -195,7 +200,8 @@ public class IskaraSourceTranslator {
     /// Translates an outputs table to Iskara source.
     private void translateOutputs(Table table, StringBuilder sb) {
         List<Row> bodyRows = table.getBody();
-        if (bodyRows == null || bodyRows.isEmpty()) return;
+        if (bodyRows == null || bodyRows.isEmpty())
+            return;
 
         sb.append("\noutputs {\n");
         for (Row row : bodyRows) {
@@ -204,7 +210,8 @@ public class IskaraSourceTranslator {
                 String name = getCellText(cells.get(0)).trim();
                 String type = getCellText(cells.get(1)).trim();
                 String initialValue = getCellText(cells.get(2)).trim();
-                if (name.isBlank() || type.isBlank()) continue;
+                if (name.isBlank() || type.isBlank())
+                    continue;
 
                 sb.append("  ").append(name).append(": ").append(type);
                 if (!initialValue.isBlank()) {
@@ -236,12 +243,14 @@ public class IskaraSourceTranslator {
 
         // Separator
         List<Row> bodyRows = table.getBody();
-        int numCols = headerRows.isEmpty() ? (bodyRows.isEmpty() ? 0 : bodyRows.getFirst().getCells().size())
+        int numCols = headerRows.isEmpty()
+                ? (bodyRows.isEmpty() ? 0 : bodyRows.getFirst().getCells().size())
                 : headerRows.getFirst().getCells().size();
         if (numCols > 0) {
             sb.append("| ");
             for (int i = 0; i < numCols; i++) {
-                if (i > 0) sb.append(" | ");
+                if (i > 0)
+                    sb.append(" | ");
                 sb.append("-".repeat(12));
             }
             sb.append(" |\n");
@@ -259,10 +268,12 @@ public class IskaraSourceTranslator {
 
     /// Translates a rule source block to Iskara source.
     private void translateRule(StructuralNode block, StringBuilder sb) {
-        if (!(block instanceof Block listing)) return;
+        if (!(block instanceof Block listing))
+            return;
 
         String source = listing.getSource();
-        if (source == null || source.isBlank()) return;
+        if (source == null || source.isBlank())
+            return;
 
         // Extract rule ID and description from caption/title
         String title = listing.getTitle();
@@ -320,9 +331,9 @@ public class IskaraSourceTranslator {
             expressionRow = bodyRows.get(0);
             dataRows = bodyRows.subList(1, bodyRows.size());
         } else {
-            diagnostics.add(Diagnostic.error(
-                    "Decision table '%s' requires a structure row and an expression row".formatted(id),
-                    SourceLocation.at("<asciidoc>", 0, 0)));
+            diagnostics.add(
+                    Diagnostic.error("Decision table '%s' requires a structure row and an expression row".formatted(id),
+                            SourceLocation.at("<asciidoc>", 0, 0)));
             sb.append("}\n");
             return;
         }
@@ -358,27 +369,49 @@ public class IskaraSourceTranslator {
                     sb.append(",\n  ");
                 }
                 first = false;
-                sb.append(quoteIdIfNeeded(entry.getKey()));
-                sb.append(" := ");
-                String aliasSource = entry.getValue().trim();
-                if (!aliasSource.startsWith("[")) {
-                    aliasSource = "[" + aliasSource + "]";
-                }
-                sb.append(aliasSource);
+                appendAliasDefinition(entry, sb);
             }
         }
 
         sb.append("\n");
     }
 
-    /// Collects raw Iskara source texts for aliases targeting the given table.
+    /// Translates `[.aliases]` definition lists without a `for` attribute into a
+    /// module-level `aliases { ... }` preamble section.
+    private void translateModuleAliases(Document document, StringBuilder sb) {
+        Map<String, String> aliases = collectAliasTexts(document, null);
+        if (aliases.isEmpty()) {
+            return;
+        }
+        sb.append("aliases {\n");
+        for (Map.Entry<String, String> entry : aliases.entrySet()) {
+            sb.append("    ");
+            appendAliasDefinition(entry, sb);
+            sb.append("\n");
+        }
+        sb.append("}\n\n");
+    }
+
+    private static void appendAliasDefinition(Map.Entry<String, String> alias, StringBuilder sb) {
+        sb.append(quoteIdIfNeeded(alias.getKey()));
+        sb.append(" := ");
+        String aliasSource = alias.getValue().trim();
+        if (!aliasSource.startsWith("[")) {
+            aliasSource = "[" + aliasSource + "]";
+        }
+        sb.append(aliasSource);
+    }
+
+    /// Collects raw Iskara source texts for aliases targeting the given table, or
+    /// the module-level aliases if `tableId` is `null`.
     private Map<String, String> collectAliasTexts(Document document, String tableId) {
         Map<String, String> aliases = new LinkedHashMap<>();
         for (StructuralNode block : findAllBlocks(document)) {
             if (isAliasBlockFor(block, tableId) && block instanceof DescriptionList descList) {
                 for (DescriptionListEntry entry : descList.getItems()) {
                     String aliasName = extractTermText(entry);
-                    if (aliasName == null || aliasName.isBlank()) continue;
+                    if (aliasName == null || aliasName.isBlank())
+                        continue;
 
                     String iskaraSource = extractIskaraSource(entry);
                     if (iskaraSource != null && !iskaraSource.isBlank()) {
@@ -390,19 +423,27 @@ public class IskaraSourceTranslator {
         return aliases;
     }
 
-    /// Checks if a block is an alias definition list for the given table ID.
+    /// Checks if a block is an alias definition list for the given table ID, or a
+    /// module-level alias definition list (without `for` attribute) if `tableId`
+    /// is `null`.
     private boolean isAliasBlockFor(StructuralNode block, String tableId) {
-        if (!(block instanceof DescriptionList)) return false;
+        if (!(block instanceof DescriptionList))
+            return false;
         List<String> roles = block.getRoles();
-        if (roles == null || !roles.contains("aliases")) return false;
+        if (roles == null || !roles.contains("aliases"))
+            return false;
         Object forAttr = block.getAttribute("for");
+        if (tableId == null) {
+            return forAttr == null;
+        }
         return forAttr != null && forAttr.toString().equals(tableId);
     }
 
     /// Extracts Iskara source from a description list entry (alias definition).
     private String extractIskaraSource(DescriptionListEntry entry) {
         ListItem description = entry.getDescription();
-        if (description == null) return null;
+        if (description == null)
+            return null;
 
         for (StructuralNode child : description.getBlocks()) {
             if (child instanceof Block listing && "listing".equals(listing.getContext())) {
@@ -414,8 +455,9 @@ public class IskaraSourceTranslator {
             }
         }
 
-        // Fallback: use description text directly
-        String text = description.getText();
+        // Fallback: use the raw (unconverted) description text directly, so that
+        // characters like `<` are not HTML-escaped
+        String text = description.getSource();
         return (text != null && !text.isBlank()) ? text : null;
     }
 
@@ -432,23 +474,17 @@ public class IskaraSourceTranslator {
     /// Finds the single known Iskara role from a block's roles list.
     private String findKnownRole(StructuralNode block) {
         List<String> roles = block.getRoles();
-        if (roles == null || roles.isEmpty()) return null;
+        if (roles == null || roles.isEmpty())
+            return null;
 
-        List<String> expandedRoles = roles.stream()
-                .flatMap(r -> Arrays.stream(r.split("\\s+")))
-                .filter(r -> !r.isBlank())
-                .toList();
-        List<String> knownRolesFound = expandedRoles.stream()
-                .filter(KNOWN_ROLES::contains)
-                .toList();
+        List<String> expandedRoles = roles.stream().flatMap(r -> Arrays.stream(r.split("\\s+")))
+                .filter(r -> !r.isBlank()).toList();
+        List<String> knownRolesFound = expandedRoles.stream().filter(KNOWN_ROLES::contains).toList();
         if (knownRolesFound.size() > 1) {
-            String roleList = knownRolesFound.stream()
-                    .map(r -> "\"" + r + "\"")
+            String roleList = knownRolesFound.stream().map(r -> "\"" + r + "\"")
                     .collect(java.util.stream.Collectors.joining(", "));
-            diagnostics.add(Diagnostic.error(
-                    "Duplicate role assignment " + roleList,
-                    SourceLocation.at("<asciidoc>", block.getSourceLocation() != null
-                            ? block.getSourceLocation().getLineNumber() : 0, 0)));
+            diagnostics.add(Diagnostic.error("Duplicate role assignment " + roleList, SourceLocation.at("<asciidoc>",
+                    block.getSourceLocation() != null ? block.getSourceLocation().getLineNumber() : 0, 0)));
             return null;
         }
         return knownRolesFound.isEmpty() ? null : knownRolesFound.getFirst();
@@ -456,7 +492,8 @@ public class IskaraSourceTranslator {
 
     /// Checks if a block is an Iskara source block.
     private boolean isIskaraSourceBlock(StructuralNode block) {
-        if (!(block instanceof Block listing)) return false;
+        if (!(block instanceof Block listing))
+            return false;
         String style = listing.getStyle();
         Object language = listing.getAttribute("language");
         return "source".equals(style) && "iskara".equals(language);
@@ -468,7 +505,8 @@ public class IskaraSourceTranslator {
         for (Cell cell : row.getCells()) {
             String text = getCellText(cell);
             int colspan = cell.getColspan();
-            if (colspan <= 0) colspan = 1;
+            if (colspan <= 0)
+                colspan = 1;
             for (int i = 0; i < colspan; i++) {
                 cells.add(text);
             }
@@ -493,7 +531,8 @@ public class IskaraSourceTranslator {
                     spanRemaining[col]--;
                     col++;
                 }
-                if (col >= numCols) break;
+                if (col >= numCols)
+                    break;
 
                 String text = getCellText(cell);
                 int colspan = Math.max(1, cell.getColspan());
@@ -533,31 +572,30 @@ public class IskaraSourceTranslator {
     private String formatRow(List<String> cells) {
         StringBuilder sb = new StringBuilder("| ");
         for (int i = 0; i < cells.size(); i++) {
-            if (i > 0) sb.append(" | ");
+            if (i > 0)
+                sb.append(" | ");
             sb.append(cells.get(i));
         }
         sb.append(" |\n");
         return sb.toString();
     }
 
-    /// Gets the text content of a cell, decoding HTML entities.
+    /// Gets the raw text content of a cell.
+    ///
+    /// The unconverted source is used because cells contain Iskara code, which
+    /// must not be subjected to AsciiDoc inline formatting (backticks would turn
+    /// into `<code>` elements, `*` into bold text, `<=` into an arrow, ...).
     private String getCellText(Cell cell) {
-        String text = cell.getText();
-        if (text == null) return "";
-        return decodeHtmlEntities(text);
+        String text = cell.getSource();
+        if (text == null)
+            return "";
+        return decodeHtmlEntities(text.strip());
     }
 
     /// Decodes HTML entities that AsciiDoc may produce in table cells.
     static String decodeHtmlEntities(String text) {
-        return text
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&amp;", "&")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
-                .replace("&#8656;", "<=")
-                .replace("&#8658;", ">=")
-                .replace("\u21D0", "<=")
+        return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&quot;", "\"")
+                .replace("&#39;", "'").replace("&#8656;", "<=").replace("&#8658;", ">=").replace("\u21D0", "<=")
                 .replace("\u21D2", ">=");
     }
 
@@ -576,20 +614,23 @@ public class IskaraSourceTranslator {
 
     private String extractTermText(DescriptionListEntry entry) {
         List<ListItem> terms = entry.getTerms();
-        if (terms == null || terms.isEmpty()) return null;
+        if (terms == null || terms.isEmpty())
+            return null;
         return terms.getFirst().getText();
     }
 
     private String extractDescriptionText(DescriptionListEntry entry) {
         ListItem description = entry.getDescription();
-        if (description == null) return null;
+        if (description == null)
+            return null;
         return description.getText();
     }
 
     private String getBlockContent(StructuralNode block) {
         if (block instanceof Block listing) {
             String source = listing.getSource();
-            if (source != null) return source;
+            if (source != null)
+                return source;
             Object content = listing.getContent();
             return content != null ? content.toString() : null;
         }

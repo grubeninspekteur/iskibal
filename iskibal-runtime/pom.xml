@@ -11,10 +11,26 @@
   <name>Iskibal Runtime</name>
   <description>Minimal runtime library for compiled Iskibal rule classes.</description>
 
+  <properties>
+    <junit.version>5.11.0</junit.version>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.jspecify</groupId>
       <artifactId>jspecify</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <version>3.26.3</version>
+      <scope>test</scope>
     </dependency>
   </dependencies>
 </project>

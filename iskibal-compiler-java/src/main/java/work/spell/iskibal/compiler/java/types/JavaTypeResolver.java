@@ -286,6 +286,164 @@ public final class JavaTypeResolver {
         return Optional.empty();
     }
 
+    /// Resolves the public static field (or enum constant) `fieldName` of a type.
+    ///
+    /// @param ownerType
+    ///            the declaring type
+    /// @param fieldName
+    ///            the field name
+    /// @return the field type, or UnknownType if it cannot be resolved
+    public JavaType resolveStaticField(JavaType ownerType, String fieldName) {
+        Optional<Class<?>> clazz = loadClass(ownerType);
+        if (clazz.isEmpty()) {
+            return UnknownType.withHint(ownerType.qualifiedName() + "." + fieldName);
+        }
+        try {
+            Field field = clazz.get().getField(fieldName);
+            if (Modifier.isStatic(field.getModifiers())) {
+                return fromType(field.getGenericType());
+            }
+        } catch (NoSuchFieldException ignored) {
+        }
+        return UnknownType.withHint(ownerType.qualifiedName() + "." + fieldName);
+    }
+
+    /// Resolves the public method best matching a message send.
+    ///
+    /// Candidate names are tried in order; the first name for which a method with
+    /// matching arity and compatible arguments exists wins. Among overloads, exact
+    /// argument type matches are preferred over numeric conversions, then wider
+    /// numeric parameter types (to avoid lossy conversions).
+    ///
+    /// @param ownerType
+    ///            the receiver type
+    /// @param candidateNames
+    ///            the method names to try, in order of preference
+    /// @param argumentTypes
+    ///            the inferred argument types (UnknownType matches anything)
+    /// @param staticOnly
+    ///            whether only static methods qualify (for type receivers)
+    /// @return the resolved method, or empty if none matches or the type cannot be
+    ///         loaded
+    public Optional<ResolvedExecutable> resolveMethod(JavaType ownerType, List<String> candidateNames,
+            List<JavaType> argumentTypes, boolean staticOnly) {
+        Optional<Class<?>> clazz = loadClass(ownerType);
+        if (clazz.isEmpty()) {
+            return Optional.empty();
+        }
+        for (String name : candidateNames) {
+            List<Method> methods = Arrays.stream(clazz.get().getMethods())
+                    .filter(m -> m.getName().equals(name) && !m.isSynthetic() && !m.isBridge())
+                    .filter(m -> !staticOnly || Modifier.isStatic(m.getModifiers())).toList();
+            Optional<Method> best = selectBest(methods, argumentTypes);
+            if (best.isPresent()) {
+                Method method = best.get();
+                return Optional.of(new ResolvedExecutable(name, fromType(method.getGenericReturnType()),
+                        Arrays.stream(method.getGenericParameterTypes()).map(this::fromType).toList()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /// Resolves the public constructor best matching the argument types.
+    ///
+    /// @param ownerType
+    ///            the type to construct
+    /// @param argumentTypes
+    ///            the inferred argument types (UnknownType matches anything)
+    /// @return the resolved constructor, or empty if none matches or the type
+    ///         cannot be loaded
+    public Optional<ResolvedExecutable> resolveConstructor(JavaType ownerType, List<JavaType> argumentTypes) {
+        return loadClass(ownerType).flatMap(clazz -> selectBest(List.of(clazz.getConstructors()), argumentTypes)
+                .map(ctor -> new ResolvedExecutable(ResolvedExecutable.CONSTRUCTOR, fromClass(clazz),
+                        Arrays.stream(ctor.getGenericParameterTypes()).map(this::fromType).toList())));
+    }
+
+    private <E extends Executable> Optional<E> selectBest(List<E> candidates, List<JavaType> argumentTypes) {
+        return candidates.stream().filter(e -> !e.isVarArgs() && e.getParameterCount() == argumentTypes.size())
+                .filter(e -> score(e, argumentTypes) >= 0)
+                .max(Comparator.<E>comparingInt(e -> score(e, argumentTypes))
+                        .thenComparingInt(JavaTypeResolver::numericWidth)
+                        // deterministic tie-break, getMethods() order is unspecified
+                        .thenComparing(Executable::toGenericString, Comparator.reverseOrder()));
+    }
+
+    /// Scores how well arguments match parameters: 2 per exact match, 1 per numeric
+    /// conversion, 0 per unknown argument; -1 if any argument is incompatible.
+    private int score(Executable executable, List<JavaType> argumentTypes) {
+        Class<?>[] parameterTypes = executable.getParameterTypes();
+        int score = 0;
+        for (int i = 0; i < parameterTypes.length; i++) {
+            JavaType argumentType = argumentTypes.get(i);
+            if (argumentType instanceof UnknownType) {
+                continue;
+            }
+            Class<?> parameterType = parameterTypes[i];
+            Optional<Class<?>> argumentClass = loadClass(argumentType);
+            if (argumentClass.isPresent() && boxed(parameterType).isAssignableFrom(boxed(argumentClass.get()))) {
+                score += 2;
+            } else if (argumentType.isNumeric() && isNumericClass(parameterType)) {
+                score += 1;
+            } else if (argumentClass.isPresent()) {
+                return -1;
+            }
+        }
+        return score;
+    }
+
+    private static int numericWidth(Executable executable) {
+        int width = 0;
+        for (Class<?> parameterType : executable.getParameterTypes()) {
+            Class<?> type = boxed(parameterType);
+            width += type == BigDecimal.class
+                    ? 6
+                    : type == Double.class
+                            ? 5
+                            : type == BigInteger.class
+                                    ? 4
+                                    : type == Long.class ? 3 : type == Float.class ? 2 : type == Integer.class ? 1 : 0;
+        }
+        return width;
+    }
+
+    private static boolean isNumericClass(Class<?> type) {
+        return Number.class.isAssignableFrom(boxed(type));
+    }
+
+    private static Class<?> boxed(Class<?> type) {
+        if (!type.isPrimitive()) {
+            return type;
+        }
+        return MethodType.methodType(type).wrap().returnType();
+    }
+
+    private Optional<Class<?>> loadClass(JavaType type) {
+        try {
+            return switch (type) {
+                case PrimitiveType p -> Optional.of(primitiveClass(p));
+                case ClassType ct -> Optional.of(classLoader.loadClass(ct.qualifiedName()));
+                case JavaType.ArrayType at -> loadClass(at.componentType()).map(Class::arrayType);
+                case UnknownType _ -> Optional.empty();
+            };
+        } catch (ClassNotFoundException | LinkageError e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Class<?> primitiveClass(PrimitiveType p) {
+        return switch (p.qualifiedName()) {
+            case "boolean" -> boolean.class;
+            case "byte" -> byte.class;
+            case "short" -> short.class;
+            case "char" -> char.class;
+            case "int" -> int.class;
+            case "long" -> long.class;
+            case "float" -> float.class;
+            case "double" -> double.class;
+            default -> void.class;
+        };
+    }
+
     /// Checks if the given type is a record type.
     public boolean isRecord(JavaType type) {
         if (type instanceof ClassType ct) {

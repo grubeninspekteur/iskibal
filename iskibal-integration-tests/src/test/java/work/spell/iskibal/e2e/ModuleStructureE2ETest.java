@@ -94,8 +94,7 @@ class ModuleStructureE2ETest {
                     end
                     """;
 
-            var items = List.of(
-                    new CartItem("Apple", new BigDecimal("1.50"), true),
+            var items = List.of(new CartItem("Apple", new BigDecimal("1.50"), true),
                     new CartItem("Banana", new BigDecimal("0.75"), false));
             var cart = new ShoppingCart(items);
 

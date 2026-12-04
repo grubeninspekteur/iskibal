@@ -105,6 +105,11 @@
           <version>2.44.4</version>
           <configuration>
             <java>
+              <!-- The Eclipse formatter crashes on Markdown doc comments (///) on enum constants -->
+              <excludes>
+                <exclude>src/main/java/work/spell/iskibal/compiler/common/internal/Symbol.java</exclude>
+                <exclude>src/main/java/work/spell/iskibal/compiler/java/types/JavaType.java</exclude>
+              </excludes>
               <eclipse>
                 <version>4.34</version>
                 <file>config/eclipse_formatter.xml</file>

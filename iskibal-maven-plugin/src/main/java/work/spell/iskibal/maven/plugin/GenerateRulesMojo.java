@@ -2,6 +2,12 @@ package work.spell.iskibal.maven.plugin;
 
 import java.io.File;
 import java.io.IOException;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.util.ArrayList;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -9,12 +15,14 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
 
 import work.spell.iskibal.asciidoc.AsciiDocParser;
@@ -37,7 +45,7 @@ import work.spell.iskibal.parser.api.Parser;
 ///
 /// Each source file produces one Java class whose name is derived from the
 /// filename in PascalCase (e.g. `discount_rules.iskara` → `DiscountRules`).
-@Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, requiresProject = true, threadSafe = false)
+@Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, requiresProject = true, threadSafe = false, requiresDependencyResolution = ResolutionScope.COMPILE)
 public class GenerateRulesMojo extends AbstractMojo {
 
     /// Directory to scan for rule source files.
@@ -45,8 +53,7 @@ public class GenerateRulesMojo extends AbstractMojo {
     private File sourceDirectory;
 
     /// Directory where generated Java source files are written.
-    @Parameter(defaultValue = "${project.build.directory}/generated-sources/iskibal",
-            property = "iskibal.outputDirectory")
+    @Parameter(defaultValue = "${project.build.directory}/generated-sources/iskibal", property = "iskibal.outputDirectory")
     private File outputDirectory;
 
     /// Java package name for generated classes. Defaults to the unnamed package.
@@ -63,12 +70,39 @@ public class GenerateRulesMojo extends AbstractMojo {
     @Parameter(defaultValue = "false", property = "iskibal.diagnostics")
     private boolean diagnostics;
 
+    /// Number of significant digits kept when dividing or multiplying numbers in
+    /// rules. `0` means unlimited precision, in which case a division without an
+    /// exact decimal result (such as `1 / 3`) fails at runtime.
+    @Parameter(defaultValue = "34", property = "iskibal.decimalPrecision")
+    private int decimalPrecision;
+
+    /// Rounding mode applied when a division or multiplication result exceeds
+    /// [#decimalPrecision]. One of the [RoundingMode] constants, e.g. `HALF_UP`.
+    @Parameter(defaultValue = "HALF_EVEN", property = "iskibal.roundingMode")
+    private RoundingMode roundingMode;
+
+    /// Whether to resolve the Java types used in rules (JDK classes and classes of
+    /// the project's compile dependencies) during code generation. This enables
+    /// calling Java methods and constructors with numeric parameters, picks the
+    /// right overloads and accessors, and is required for Java APIs such as
+    /// `LocalDate of: 2024 month: 1 day: 31`. Classes of the project itself are not
+    /// compiled yet when rules are generated and are therefore not resolved.
+    @Parameter(defaultValue = "true", property = "iskibal.resolveTypes")
+    private boolean resolveTypes;
+
     /// Whether to skip execution of this goal.
     @Parameter(defaultValue = "false", property = "iskibal.skip")
     private boolean skip;
 
     @Parameter(defaultValue = "${project}", readonly = true, required = true)
     private MavenProject project;
+
+    private MathContext mathContext() throws MojoExecutionException {
+        if (decimalPrecision < 0) {
+            throw new MojoExecutionException("decimalPrecision must not be negative, but was " + decimalPrecision);
+        }
+        return new MathContext(decimalPrecision, roundingMode);
+    }
 
     @Override
     public void execute() throws MojoExecutionException, MojoFailureException {
@@ -95,14 +129,36 @@ public class GenerateRulesMojo extends AbstractMojo {
         SemanticAnalyzer analyzer = SemanticAnalyzer.load();
         JavaCompiler compiler = JavaCompiler.load();
 
-        try (AsciiDocParser adocParser = new AsciiDocParser()) {
+        try (AsciiDocParser adocParser = new AsciiDocParser();
+                URLClassLoader typeClassLoader = createTypeClassLoader()) {
             for (Path sourceFile : sourceFiles) {
-                processFile(sourceFile, parser, analyzer, compiler, adocParser);
+                processFile(sourceFile, parser, analyzer, compiler, adocParser, resolveTypes ? typeClassLoader : null);
             }
+        } catch (IOException e) {
+            throw new MojoExecutionException("Failed to close type class loader", e);
         }
 
         project.addCompileSourceRoot(outputDirectory.getAbsolutePath());
         getLog().info("Added compile source root: " + outputDirectory);
+    }
+
+    /// Creates a class loader over the project's compile dependencies, isolated
+    /// from the plugin's own classes. The project's output directory is excluded:
+    /// it is not compiled yet, and stale classes from a previous build would make
+    /// the generated code depend on whether the build was cleaned.
+    private URLClassLoader createTypeClassLoader() throws MojoExecutionException {
+        List<URL> urls = new ArrayList<>();
+        try {
+            String outputDirectory = project.getBuild().getOutputDirectory();
+            for (String element : project.getCompileClasspathElements()) {
+                if (!Path.of(element).equals(Path.of(outputDirectory))) {
+                    urls.add(Path.of(element).toUri().toURL());
+                }
+            }
+        } catch (DependencyResolutionRequiredException | MalformedURLException e) {
+            throw new MojoExecutionException("Failed to resolve the compile classpath", e);
+        }
+        return new URLClassLoader("iskibal-types", urls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader());
     }
 
     private List<Path> collectSourceFiles() throws MojoExecutionException {
@@ -117,7 +173,8 @@ public class GenerateRulesMojo extends AbstractMojo {
     }
 
     private void processFile(Path sourceFile, Parser parser, SemanticAnalyzer analyzer, JavaCompiler compiler,
-            AsciiDocParser adocParser) throws MojoExecutionException, MojoFailureException {
+            AsciiDocParser adocParser, ClassLoader typeClassLoader)
+            throws MojoExecutionException, MojoFailureException {
         String fileName = sourceFile.getFileName().toString();
         boolean isAsciiDoc = fileName.endsWith(".adoc");
         getLog().info("Compiling rule source: " + sourceFile);
@@ -127,8 +184,8 @@ public class GenerateRulesMojo extends AbstractMojo {
         if (isAsciiDoc) {
             AsciiDocParser.ParseResult adocResult = adocParser.parseFile(sourceFile);
             if (!adocResult.isSuccess()) {
-                throw new MojoFailureException("Parse errors in " + fileName + ":\n  "
-                        + formatErrors(adocResult.diagnostics()));
+                throw new MojoFailureException(
+                        "Parse errors in " + fileName + ":\n  " + formatErrors(adocResult.diagnostics()));
             }
             module = adocResult.module();
         } else {
@@ -140,8 +197,8 @@ public class GenerateRulesMojo extends AbstractMojo {
             }
             ParseResult<RuleModule> parseResult = parser.parse(content, ParseOptions.iskara(fileName));
             if (!parseResult.isSuccess()) {
-                throw new MojoFailureException("Parse errors in " + fileName + ":\n  "
-                        + formatErrors(parseResult.getDiagnostics()));
+                throw new MojoFailureException(
+                        "Parse errors in " + fileName + ":\n  " + formatErrors(parseResult.getDiagnostics()));
             }
             module = parseResult.getValue().orElseThrow();
         }
@@ -149,14 +206,14 @@ public class GenerateRulesMojo extends AbstractMojo {
         // Semantic analysis
         AnalysisResult analysisResult = analyzer.analyze(module);
         if (!analysisResult.isSuccess()) {
-            throw new MojoFailureException("Semantic errors in " + fileName + ":\n  "
-                    + formatErrors(analysisResult.getDiagnostics()));
+            throw new MojoFailureException(
+                    "Semantic errors in " + fileName + ":\n  " + formatErrors(analysisResult.getDiagnostics()));
         }
 
         // Code generation
         String className = deriveClassName(fileName);
-        JavaCompilerOptions options = new JavaCompilerOptions(packageName, className, generateNullChecks, null,
-                diagnostics);
+        JavaCompilerOptions options = new JavaCompilerOptions(packageName, className, generateNullChecks,
+                typeClassLoader, diagnostics, mathContext());
         CompilationResult codegenResult = compiler.compile(module, options);
 
         if (!codegenResult.isSuccess()) {

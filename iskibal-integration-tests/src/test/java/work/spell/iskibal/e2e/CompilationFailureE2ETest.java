@@ -218,7 +218,7 @@ class CompilationFailureE2ETest {
             assertThat(result.isSuccess()).isFalse();
             assertThat(result.getStage()).isEqualTo("analysis");
             assertThat(result.getErrors()).anyMatch(error -> error.toLowerCase().contains("undefined")
-                || error.toLowerCase().contains("unknown") || error.toLowerCase().contains("unknownoutput"));
+                    || error.toLowerCase().contains("unknown") || error.toLowerCase().contains("unknownoutput"));
         }
     }
 

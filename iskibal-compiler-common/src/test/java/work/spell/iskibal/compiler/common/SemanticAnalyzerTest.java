@@ -81,6 +81,51 @@ class SemanticAnalyzerTest {
         }
 
         @Test
+        @DisplayName("Decision table row ID clashing with another rule ID should produce error")
+        void decisionTableRowIdClashesWithRuleId() {
+            var module = new RuleModule.Default(List.of(), List.of(), List.of(), List.of(), List.of(),
+                    List.of(new Rule.SimpleRule("RULE1", null, List.of(), List.of(), List.of()),
+                            new Rule.DecisionTableRule("TABLE", null,
+                                    List.of(new Rule.DecisionTableRule.Row("RULE1", List.of(), List.of())), Map.of())));
+
+            AnalysisResult result = analyzer.analyze(module);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getErrors()).anyMatch(
+                    d -> d.message().contains("conflicts with another rule ID") && d.elementName().equals("RULE1"));
+        }
+
+        @Test
+        @DisplayName("Row IDs of different decision tables must not clash")
+        void rowIdsAcrossDecisionTablesClash() {
+            var row = new Rule.DecisionTableRule.Row("ROW", List.of(), List.of());
+            var module = new RuleModule.Default(List.of(), List.of(), List.of(), List.of(), List.of(),
+                    List.of(new Rule.DecisionTableRule("T1", null, List.of(row), Map.of()),
+                            new Rule.DecisionTableRule("T2", null, List.of(row), Map.of())));
+
+            AnalysisResult result = analyzer.analyze(module);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getErrors()).anyMatch(d -> d.elementName().equals("ROW"));
+        }
+
+        @Test
+        @DisplayName("Distinct rule and row IDs are accepted")
+        void distinctRuleAndRowIds() {
+            var module = new RuleModule.Default(
+                    List.of(), List.of(), List.of(), List.of(), List.of(), List
+                            .of(new Rule.SimpleRule("RULE1", null, List.of(), List.of(), List.of()),
+                                    new Rule.DecisionTableRule("TABLE", null,
+                                            List.of(new Rule.DecisionTableRule.Row("ROW1", List.of(), List.of()),
+                                                    new Rule.DecisionTableRule.Row("ROW2", List.of(), List.of())),
+                                            Map.of())));
+
+            AnalysisResult result = analyzer.analyze(module);
+
+            assertThat(result.getErrors()).noneMatch(d -> d.message().contains("rule ID"));
+        }
+
+        @Test
         @DisplayName("Duplicate data table IDs should produce error")
         void duplicateDataTableIds() {
             var module = new RuleModule.Default(List.of(), List.of(), List.of(), List.of(),

@@ -14,7 +14,7 @@ import java.util.List;
 public final class IskaraCompletionContributor extends CompletionContributor {
 
     private static final List<String> KEYWORDS = List.of(
-            "module", "imports", "facts", "globals", "outputs",
+            "module", "imports", "facts", "globals", "outputs", "aliases",
             "rule", "template", "decision", "table", "data",
             "when", "then", "else", "end", "where", "let",
             "true", "false", "null");
@@ -38,6 +38,7 @@ public final class IskaraCompletionContributor extends CompletionContributor {
                         result.addElement(snippet("globals { ... }", "globals {\n\t\n}"));
                         result.addElement(snippet("outputs { ... }", "outputs {\n\t\n}"));
                         result.addElement(snippet("imports { ... }", "imports {\n\t\n}"));
+                        result.addElement(snippet("aliases { ... }", "aliases {\n\t\n}"));
                         result.addElement(snippet("rule ... end",
                                 "rule  \"\"\nwhen\n\t\nthen\n\t\nend"));
                     }

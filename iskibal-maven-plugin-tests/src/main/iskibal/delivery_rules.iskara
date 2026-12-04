@@ -1,0 +1,32 @@
+imports {
+    LocalDate := java.time.LocalDate
+    DayOfWeek := java.time.DayOfWeek
+}
+facts {
+    orderDate: LocalDate
+}
+outputs {
+    deliveryDate: LocalDate
+    weekendOrder: Boolean := false
+    nextYearOrder: Boolean := false
+}
+
+rule DELIVERY "Standard delivery takes three days"
+when true
+then
+    deliveryDate := orderDate plusDays: 3
+end
+
+rule WEEKEND "Orders placed on Sundays are flagged"
+when
+    orderDate.dayOfWeek = DayOfWeek.SUNDAY
+then
+    weekendOrder := true
+end
+
+rule NEXT_YEAR "Orders placed after the end of 2025"
+when
+    orderDate > (LocalDate of: 2025 month: 12 day: 31)
+then
+    nextYearOrder := true
+end

@@ -41,6 +41,13 @@ public final class RuleClassWriter {
         return this;
     }
 
+    /// Writes a `private static final type name = value;` constant.
+    public RuleClassWriter constant(String type, String name, String value) {
+        sb.append("\tprivate static final ").append(type).append(" ").append(name).append(" = ").append(value)
+                .append(";\n");
+        return this;
+    }
+
     /// Writes a `private final type name;` field.
     public RuleClassWriter finalField(String type, String name) {
         sb.append("\tprivate final ").append(type).append(" ").append(name).append(";\n");

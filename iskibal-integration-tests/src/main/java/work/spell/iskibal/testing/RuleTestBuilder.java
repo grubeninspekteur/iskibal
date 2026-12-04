@@ -25,6 +25,7 @@ public class RuleTestBuilder {
     private String packageName = "";
     private String className = "GeneratedRules";
     private RuleListener listener = null;
+    private MathContext mathContext = JavaCompilerOptions.DEFAULT_MATH_CONTEXT;
 
     private RuleTestBuilder(String source) {
         this.source = source;
@@ -56,6 +57,17 @@ public class RuleTestBuilder {
     /// @return this builder
     public RuleTestBuilder withClassName(String className) {
         this.className = className;
+        return this;
+    }
+
+    /// Sets the math context (precision and rounding mode) for numeric division
+    /// and multiplication in generated code.
+    ///
+    /// @param mathContext
+    ///            the math context
+    /// @return this builder
+    public RuleTestBuilder withMathContext(MathContext mathContext) {
+        this.mathContext = mathContext;
         return this;
     }
 
@@ -153,7 +165,7 @@ public class RuleTestBuilder {
         // Stage 3: Generate Java code
         JavaCompiler javaCompiler = new JavaCompilerImpl();
         JavaCompilerOptions options = new JavaCompilerOptions(packageName, className, true,
-                Thread.currentThread().getContextClassLoader(), listener != null);
+                Thread.currentThread().getContextClassLoader(), listener != null, mathContext);
         CompilationResult codegenResult = javaCompiler.compile(module, options);
 
         if (!codegenResult.isSuccess()) {
@@ -211,7 +223,7 @@ public class RuleTestBuilder {
         // Stage 3: Generate Java code
         JavaCompiler javaCompiler = new JavaCompilerImpl();
         JavaCompilerOptions options = new JavaCompilerOptions(packageName, className, true,
-                Thread.currentThread().getContextClassLoader(), listener != null);
+                Thread.currentThread().getContextClassLoader(), listener != null, mathContext);
         CompilationResult codegenResult = javaCompiler.compile(module, options);
 
         if (!codegenResult.isSuccess()) {

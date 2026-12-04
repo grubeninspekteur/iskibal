@@ -58,9 +58,8 @@ public class RuleModuleMerger {
         for (Import imp : source) {
             Import existing = target.get(imp.alias());
             if (existing != null && !existing.type().equals(imp.type())) {
-                throw new IllegalArgumentException(
-                        "Conflicting import for alias '%s': '%s' vs '%s'".formatted(imp.alias(), existing.type(),
-                                imp.type()));
+                throw new IllegalArgumentException("Conflicting import for alias '%s': '%s' vs '%s'"
+                        .formatted(imp.alias(), existing.type(), imp.type()));
             }
             target.putIfAbsent(imp.alias(), imp);
         }
@@ -70,8 +69,7 @@ public class RuleModuleMerger {
         for (Fact fact : source) {
             Fact existing = target.get(fact.name());
             if (existing != null && !factsEqual(existing, fact)) {
-                throw new IllegalArgumentException(
-                        "Conflicting fact definition for '%s'".formatted(fact.name()));
+                throw new IllegalArgumentException("Conflicting fact definition for '%s'".formatted(fact.name()));
             }
             target.putIfAbsent(fact.name(), fact);
         }
@@ -81,8 +79,7 @@ public class RuleModuleMerger {
         for (Global global : source) {
             Global existing = target.get(global.name());
             if (existing != null && !globalsEqual(existing, global)) {
-                throw new IllegalArgumentException(
-                        "Conflicting global definition for '%s'".formatted(global.name()));
+                throw new IllegalArgumentException("Conflicting global definition for '%s'".formatted(global.name()));
             }
             target.putIfAbsent(global.name(), global);
         }
@@ -92,8 +89,7 @@ public class RuleModuleMerger {
         for (Output output : source) {
             Output existing = target.get(output.name());
             if (existing != null && !outputsEqual(existing, output)) {
-                throw new IllegalArgumentException(
-                        "Conflicting output definition for '%s'".formatted(output.name()));
+                throw new IllegalArgumentException("Conflicting output definition for '%s'".formatted(output.name()));
             }
             target.putIfAbsent(output.name(), output);
         }
@@ -103,8 +99,7 @@ public class RuleModuleMerger {
         for (DataTable table : source) {
             DataTable existing = target.get(table.id());
             if (existing != null && !dataTablesEqual(existing, table)) {
-                throw new IllegalArgumentException(
-                        "Conflicting data table definition for '%s'".formatted(table.id()));
+                throw new IllegalArgumentException("Conflicting data table definition for '%s'".formatted(table.id()));
             }
             target.putIfAbsent(table.id(), table);
         }
@@ -114,8 +109,7 @@ public class RuleModuleMerger {
         for (Rule rule : source) {
             Rule existing = target.get(rule.id());
             if (existing != null && !rulesEqual(existing, rule)) {
-                throw new IllegalArgumentException(
-                        "Conflicting rule definition for '%s'".formatted(rule.id()));
+                throw new IllegalArgumentException("Conflicting rule definition for '%s'".formatted(rule.id()));
             }
             target.putIfAbsent(rule.id(), rule);
         }

@@ -114,10 +114,19 @@ public final class JavaTypeInferenceVisitor {
     }
 
     private JavaTypedExpression inferMessageSend(MessageSend ms) {
+        JavaType referencedType = referencedType(ms.receiver());
+        if (referencedType != null) {
+            JavaType resultType = resolveExecutable(ms).map(ResolvedExecutable::returnType)
+                    .orElseGet(() -> isConstructorCall(ms)
+                            ? referencedType
+                            : UnknownType.withHint(referencedType.qualifiedName() + " static message"));
+            return new JavaTypedExpression(ms, resultType);
+        }
+
         JavaTypedExpression receiver = infer(ms.receiver());
 
         JavaType resultType = switch (ms) {
-            case MessageSend.UnaryMessage um -> inferUnaryMessageType(receiver, um.selector());
+            case MessageSend.UnaryMessage um -> inferUnaryMessageType(receiver, um);
             case MessageSend.KeywordMessage km -> inferKeywordMessageType(receiver, km);
             case MessageSend.DefaultMessage _ -> JavaType.OBJECT; // apply() returns Object
         };
@@ -125,8 +134,91 @@ public final class JavaTypeInferenceVisitor {
         return new JavaTypedExpression(ms, resultType);
     }
 
-    private JavaType inferUnaryMessageType(JavaTypedExpression receiver, String selector) {
-        return switch (selector) {
+    /// Returns the type an expression refers to if it is an imported type alias
+    /// (used as receiver of static messages), or `null` otherwise.
+    ///
+    /// @param expr
+    ///            the expression
+    /// @return the referenced type, or `null`
+    public JavaType referencedType(Expression expr) {
+        return expr instanceof Identifier id ? context.lookupTypeAlias(id.name()) : null;
+    }
+
+    /// Returns true if the message send constructs an object: `Type new` or
+    /// `Type new: arg1 label: arg2`.
+    ///
+    /// @param ms
+    ///            the message send
+    /// @return whether this is a constructor call
+    public boolean isConstructorCall(MessageSend ms) {
+        if (referencedType(ms.receiver()) == null) {
+            return false;
+        }
+        return switch (ms) {
+            case MessageSend.UnaryMessage um -> "new".equals(um.selector());
+            case MessageSend.KeywordMessage km -> "new".equals(km.parts().getFirst().keyword());
+            case MessageSend.DefaultMessage _ -> false;
+        };
+    }
+
+    /// Resolves the Java method or constructor invoked by a message send, using
+    /// reflection on the receiver type.
+    ///
+    /// Multi-keyword messages map to the concatenated selector (`find:cardsOfType:`
+    /// → `findCardsOfType`); if no such method exists, a method named after the
+    /// first keyword with the same number of arguments is used (`of:month:day:` →
+    /// `of`), which allows calling Java APIs with positional parameters.
+    ///
+    /// @param ms
+    ///            the message send
+    /// @return the resolved executable, or empty if the receiver type is unknown
+    ///         or no matching method exists
+    public Optional<ResolvedExecutable> resolveExecutable(MessageSend ms) {
+        List<Expression> arguments = switch (ms) {
+            case MessageSend.KeywordMessage km ->
+                km.parts().stream().map(MessageSend.KeywordMessage.KeywordPart::argument).toList();
+            case MessageSend.UnaryMessage _,MessageSend.DefaultMessage _ -> List.of();
+        };
+        if (ms instanceof MessageSend.DefaultMessage) {
+            return Optional.empty();
+        }
+        List<JavaType> argumentTypes = arguments.stream().map(arg -> infer(arg).type()).toList();
+
+        JavaType referencedType = referencedType(ms.receiver());
+        if (referencedType != null) {
+            if (isConstructorCall(ms)) {
+                return context.resolver().resolveConstructor(referencedType, argumentTypes);
+            }
+            return context.resolver().resolveMethod(referencedType, candidateMethodNames(ms), argumentTypes, true);
+        }
+
+        JavaType receiverType = infer(ms.receiver()).type();
+        if (receiverType instanceof UnknownType) {
+            return Optional.empty();
+        }
+        return context.resolver().resolveMethod(receiverType, candidateMethodNames(ms), argumentTypes, false);
+    }
+
+    private static List<String> candidateMethodNames(MessageSend ms) {
+        return switch (ms) {
+            case MessageSend.UnaryMessage um -> List.of(um.selector());
+            case MessageSend.KeywordMessage km -> {
+                String first = km.parts().getFirst().keyword();
+                if (km.parts().size() == 1) {
+                    yield List.of(first);
+                }
+                StringBuilder concatenated = new StringBuilder(first);
+                for (int i = 1; i < km.parts().size(); i++) {
+                    concatenated.append(capitalize(km.parts().get(i).keyword()));
+                }
+                yield List.of(concatenated.toString(), first);
+            }
+            case MessageSend.DefaultMessage _ -> List.of();
+        };
+    }
+
+    private JavaType inferUnaryMessageType(JavaTypedExpression receiver, MessageSend.UnaryMessage um) {
+        return switch (um.selector()) {
             // Boolean-returning collection operations
             case "exists", "notEmpty", "doesNotExist", "empty", "isEmpty" -> JavaType.PrimitiveType.BOOLEAN;
 
@@ -137,7 +229,7 @@ public final class JavaTypeInferenceVisitor {
             case "size", "count" -> JavaType.PrimitiveType.INT;
 
             // Default: try to resolve as a method call on the receiver type
-            default -> resolveMethodReturnType(receiver.type(), selector);
+            default -> resolveMethodReturnType(receiver.type(), um);
         };
     }
 
@@ -168,31 +260,17 @@ public final class JavaTypeInferenceVisitor {
                 case "each" -> JavaType.PrimitiveType.VOID;
 
                 // Default: try to resolve as a method call
-                default -> resolveMethodReturnType(receiver.type(), keyword);
+                default -> resolveMethodReturnType(receiver.type(), km);
             };
         }
 
         // Multi-keyword message - resolve as method call
-        StringBuilder methodName = new StringBuilder();
-        boolean first = true;
-        for (MessageSend.KeywordMessage.KeywordPart part : km.parts()) {
-            if (first) {
-                methodName.append(part.keyword());
-                first = false;
-            } else {
-                methodName.append(capitalize(part.keyword()));
-            }
-        }
-        return resolveMethodReturnType(receiver.type(), methodName.toString());
+        return resolveMethodReturnType(receiver.type(), km);
     }
 
-    private JavaType resolveMethodReturnType(JavaType receiverType, String methodName) {
-        // For now, return unknown. In a full implementation, we would:
-        // 1. Load the class via reflection
-        // 2. Find the method by name
-        // 3. Return its return type
-        // This would require method resolution in JavaTypeResolver
-        return UnknownType.withHint(receiverType.qualifiedName() + "." + methodName + "()");
+    private JavaType resolveMethodReturnType(JavaType receiverType, MessageSend ms) {
+        return resolveExecutable(ms).map(ResolvedExecutable::returnType)
+                .orElseGet(() -> UnknownType.withHint(receiverType.qualifiedName() + " message"));
     }
 
     private JavaTypedExpression inferBinary(Binary bin) {
@@ -219,11 +297,19 @@ public final class JavaTypeInferenceVisitor {
     }
 
     private JavaTypedExpression inferNavigation(Navigation nav) {
-        JavaTypedExpression receiver = infer(nav.receiver());
-        JavaType currentType = receiver.type();
+        List<String> names = nav.names();
+        JavaType currentType;
+        JavaType referencedType = referencedType(nav.receiver());
+        if (referencedType != null) {
+            // Type.CONSTANT: static field, then regular navigation
+            currentType = context.resolver().resolveStaticField(referencedType, names.getFirst());
+            names = names.subList(1, names.size());
+        } else {
+            currentType = infer(nav.receiver()).type();
+        }
         boolean isCollectionNavigation = false;
 
-        for (String name : nav.names()) {
+        for (String name : names) {
             if (currentType.isCollection()) {
                 // Navigation on collection - resolve property on element type
                 // This will produce a collection of the property type (flatMap pattern)

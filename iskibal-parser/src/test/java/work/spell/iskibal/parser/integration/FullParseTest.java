@@ -653,9 +653,210 @@ class FullParseTest {
         }
     }
 
+    @Nested
+    class ModuleAliases {
+
+        private static final String DECISION_TABLE = """
+                decision table T {
+                | ID | WHEN    | THEN      |
+                |    | #adult  | #category |
+                | -- | ------- | --------- |
+                | R1 | *       | "a"       |
+                }""";
+
+        @Test
+        void inlinesModuleAliasesIntoDecisionTables() {
+            String input = """
+                    aliases {
+                        adult := [customer.age >= 18]
+                        category := [:c | result := c]
+                    }
+                    """ + DECISION_TABLE;
+
+            RuleModule module = parseSuccessfully(input);
+
+            var table = (Rule.DecisionTableRule) module.rules().getFirst();
+            assertThat(table.aliases()).containsOnlyKeys("adult", "category");
+            var row = table.rows().getFirst();
+            assertThat(row.when()).singleElement().isInstanceOf(ExpressionStatement.class);
+            assertThat(row.then()).hasSize(2).first()
+                    .isEqualTo(new Statement.LetStatement("c", new StringLiteral("a")));
+        }
+
+        @Test
+        void tableAliasesShadowModuleAliases() {
+            String input = """
+                    aliases {
+                        adult := [customer.age >= 18]
+                        category := [:c | result := c]
+                    }
+                    """ + DECISION_TABLE + """
+                     where adult := [customer.age >= 21]
+                    """;
+
+            RuleModule module = parseSuccessfully(input);
+
+            var row = ((Rule.DecisionTableRule) module.rules().getFirst()).rows().getFirst();
+            var condition = (Binary) ((ExpressionStatement) row.when().getFirst()).expression();
+            assertThat(condition.right()).isEqualTo(new NumberLiteral(new BigDecimal("21")));
+        }
+
+        @Test
+        void quotedAliasNames() {
+            String input = """
+                    aliases {
+                        `is adult` := [customer.age >= 18]
+                    }
+                    decision table T {
+                    | ID | WHEN         | THEN        |
+                    |    | #`is adult`  | result :=   |
+                    | -- | ------------ | ----------- |
+                    | R1 | *            | "a"         |
+                    }
+                    """;
+
+            RuleModule module = parseSuccessfully(input);
+
+            var row = ((Rule.DecisionTableRule) module.rules().getFirst()).rows().getFirst();
+            assertThat(row.when()).hasSize(1);
+        }
+
+        @Test
+        void undefinedAliasIsAnError() {
+            ParseResult<RuleModule> result = parser.parse(DECISION_TABLE + " where adult := [true]\n");
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getDiagnostics())
+                    .anyMatch(d -> d.message().contains("Undefined alias '#category' in decision table 'T'"));
+        }
+
+        @Test
+        void duplicateModuleAliasIsAnError() {
+            ParseResult<RuleModule> result = parser.parse("""
+                    aliases {
+                        adult := [customer.age >= 18]
+                        adult := [customer.age >= 21]
+                    }
+                    """);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getDiagnostics()).anyMatch(d -> d.message().contains("Duplicate alias 'adult'"));
+        }
+    }
+
     private RuleModule parseSuccessfully(String input) {
         ParseResult<RuleModule> result = parser.parse(input);
         assertThat(result.isSuccess()).as("Parse should succeed but failed with: %s", result.getDiagnostics()).isTrue();
         return result.getValue().orElseThrow();
+    }
+
+    @Nested
+    class TableCells {
+
+        @Test
+        void unparseableDecisionTableCellIsAnErrorAtTheCell() {
+            ParseResult<RuleModule> result = parser.parse("""
+                    decision table T {
+                    | ID | WHEN         | THEN        |
+                    |    | customer.age | result :=   |
+                    | -- | ------------ | ----------- |
+                    | R1 | >= 18        | "adult" or "teen" |
+                    }
+                    """);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getDiagnostics()).anySatisfy(d -> {
+                assertThat(d.message()).contains("Invalid cell `\"adult\" or \"teen\"` in decision table 'T', row 'R1'")
+                        .contains("`result := \"adult\" or \"teen\"`").doesNotContain("must be quoted");
+                assertThat(d.location().line()).isEqualTo(5);
+                assertThat(d.location().column()).isEqualTo(23);
+            });
+        }
+
+        @Test
+        void trailingTokensInCellAreAnError() {
+            ParseResult<RuleModule> result = parser.parse("""
+                    decision table T {
+                    | ID | WHEN         | THEN      |
+                    |    | customer.age | result := |
+                    | -- | ------------ | --------- |
+                    | R1 | >= 18 19     | "adult"   |
+                    }
+                    """);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getDiagnostics()).anyMatch(d -> d.message().contains("Invalid cell `>= 18 19`"));
+        }
+
+        @Test
+        void wildcardForParameterizedAliasIsAnError() {
+            ParseResult<RuleModule> result = parser.parse("""
+                    decision table T {
+                    | ID | WHEN | THEN      |
+                    |    | true | #category |
+                    | -- | ---- | --------- |
+                    | R1 |      | *         |
+                    } where category := [:c | result := c]
+                    """);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getDiagnostics())
+                    .anyMatch(d -> d.message().contains("Alias '#category' expects a value for parameter 'c'"));
+        }
+
+        @Test
+        void invalidDataTableCellIsAnError() {
+            ParseResult<RuleModule> result = parser.parse("""
+                    data table Limits {
+                    | Type    | Limit |
+                    | ------- | ----- |
+                    | "car"   | 1000  |
+                    | "bike"  | 5, 10 |
+                    }
+                    """);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getDiagnostics()).anySatisfy(d -> {
+                assertThat(d.message())
+                        .isEqualTo("Invalid cell `5, 10` in data table 'Limits', column 'Limit': not a valid "
+                                + "expression. Text values must be quoted, e.g. \"5, 10\"");
+                assertThat(d.location().line()).isEqualTo(5);
+            });
+        }
+
+        @Test
+        void validCellsStillParse() {
+            RuleModule module = parseSuccessfully("""
+                    data table Limits {
+                    | Limit | Type         |
+                    | ----- | ------------ |
+                    | 10    | "bicycle"    |
+                    |       | "big  truck" |
+                    }
+                    """);
+
+            var rows = module.dataTables().getFirst().rows();
+            assertThat(rows.getFirst().values()).containsEntry("Type", new StringLiteral("bicycle"))
+                    .containsEntry("Limit", new NumberLiteral(new BigDecimal("10")));
+            assertThat(rows.getLast().values()).containsEntry("Type", new StringLiteral("big  truck"))
+                    .containsEntry("Limit", new Expression.Literal.NullLiteral());
+        }
+
+        @Test
+        void columnExpressionsKeepTheirWhitespace() {
+            RuleModule module = parseSuccessfully("""
+                    decision table T {
+                    | ID | WHEN         | THEN                                   |
+                    |    | customer.age | discounts add: "birthday" withPercent: |
+                    | -- | ------------ | -------------------------------------- |
+                    | R1 | >= 18        | 15                                     |
+                    }
+                    """);
+
+            var row = ((Rule.DecisionTableRule) module.rules().getFirst()).rows().getFirst();
+            var action = (KeywordMessage) ((ExpressionStatement) row.then().getFirst()).expression();
+            assertThat(action.receiver()).isEqualTo(new Identifier("discounts"));
+            assertThat(action.parts()).extracting(KeywordPart::keyword).containsExactly("add", "withPercent");
+        }
     }
 }

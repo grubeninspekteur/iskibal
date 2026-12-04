@@ -22,6 +22,7 @@ preamble
     | factSection
     | globalSection
     | outputSection
+    | aliasSection
     | dataTableDef
     ;
 
@@ -59,6 +60,11 @@ outputSection
 
 outputDecl
     : identifier COLON typeRef (ASSIGN expression)? (STRING)?
+    ;
+
+// Module-level aliases, usable in the header of every decision table
+aliasSection
+    : ALIASES nl LBRACE nl (aliasDefinition (nl aliasDefinition)*)? nl RBRACE
     ;
 
 // Type references: Type, Type[], Type{}, [KeyType:ValueType]

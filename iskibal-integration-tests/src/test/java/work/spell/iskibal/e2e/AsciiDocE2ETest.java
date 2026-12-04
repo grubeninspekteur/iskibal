@@ -43,12 +43,8 @@ class AsciiDocE2ETest {
     }
 
     private RuleTestResult buildRules(OrderContext order, CustomerProfile customer, BigDecimal taxRate) {
-        return AsciiDocRuleTestBuilder.forFile(RULES_FILE)
-                .withParser(sharedParser)
-                .withFact(order)
-                .withFact(customer)
-                .withGlobal(taxRate)
-                .build();
+        return AsciiDocRuleTestBuilder.forFile(RULES_FILE).withParser(sharedParser).withFact(order).withFact(customer)
+                .withGlobal(taxRate).build();
     }
 
     private void assertSuccess(RuleTestResult result) {
@@ -126,8 +122,7 @@ class AsciiDocE2ETest {
             var p1 = new Product("Laptop", "electronics", new BigDecimal("1000"), true);
             var p2 = new Product("Mouse", "electronics", new BigDecimal("50"), true);
             var customer = new CustomerProfile("Alice", 30, 100, false);
-            var order = new OrderContext(customer, List.of(new OrderLine(p1, 1), new OrderLine(p2, 1)),
-                    null);
+            var order = new OrderContext(customer, List.of(new OrderLine(p1, 1), new OrderLine(p2, 1)), null);
 
             var result = buildRules(order, customer, new BigDecimal("1.19"));
             assertSuccess(result);

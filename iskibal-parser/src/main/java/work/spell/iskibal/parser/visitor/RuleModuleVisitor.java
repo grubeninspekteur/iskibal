@@ -23,6 +23,7 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
     private final List<Output> outputs = new ArrayList<>();
     private final List<DataTable> dataTables = new ArrayList<>();
     private final List<Rule> rules = new ArrayList<>();
+    private final Map<String, Block> moduleAliases = new LinkedHashMap<>();
 
     public RuleModuleVisitor(ExpressionVisitor expressionVisitor, IskaraDiagnosticListener diagnostics) {
         this.expressionVisitor = expressionVisitor;
@@ -63,8 +64,24 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
             processGlobalSection(ctx.globalSection());
         } else if (ctx.outputSection() != null) {
             processOutputSection(ctx.outputSection());
+        } else if (ctx.aliasSection() != null) {
+            processAliasSection(ctx.aliasSection());
         } else if (ctx.dataTableDef() != null) {
             processDataTableDef(ctx.dataTableDef());
+        }
+    }
+
+    private void processAliasSection(IskaraParser.AliasSectionContext ctx) {
+        for (var aliasDef : ctx.aliasDefinition()) {
+            String aliasName = expressionVisitor.extractIdentifier(aliasDef.identifier());
+            if (moduleAliases.containsKey(aliasName)) {
+                diagnostics.addError("Duplicate alias '" + aliasName + "'", aliasDef.getStart().getLine(),
+                        aliasDef.getStart().getCharPositionInLine() + 1);
+                continue;
+            }
+            if (expressionVisitor.visit(aliasDef.block()) instanceof Block block) {
+                moduleAliases.put(aliasName, block);
+            }
         }
     }
 
@@ -198,33 +215,69 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
             }
         }
 
+        // Module-level aliases are visible unless shadowed by the table's own
+        // aliases. Referenced module aliases are recorded in the rule so they get
+        // validated like local ones.
+        for (TableVisitor.ColumnDef column : allColumns(structure)) {
+            String aliasName = aliasName(column);
+            if (aliasName == null || aliases.containsKey(aliasName)) {
+                continue;
+            }
+            Block moduleAlias = moduleAliases.get(aliasName);
+            if (moduleAlias != null) {
+                aliases.put(aliasName, moduleAlias);
+            } else {
+                diagnostics.addError("Undefined alias '#" + aliasName + "' in decision table '" + id + "'",
+                        ctx.getStart().getLine(), ctx.getStart().getCharPositionInLine() + 1);
+            }
+        }
+
         // Convert decision table rows to Rule.DecisionTableRule.Row
         List<Rule.DecisionTableRule.Row> rows = new ArrayList<>();
         for (var structRow : structure.rows()) {
-            List<Statement> whenStmts = buildDecisionStatements(structure.whenColumns(), structRow.whenCells(),
-                    aliases);
-            List<Statement> thenStmts = buildDecisionStatements(structure.thenColumns(), structRow.thenCells(),
-                    aliases);
+            String location = "decision table '" + id + "', row '" + structRow.id() + "'";
+            List<Statement> whenStmts = buildDecisionStatements(structure.whenColumns(), structRow.whenCells(), aliases,
+                    location);
+            List<Statement> thenStmts = buildDecisionStatements(structure.thenColumns(), structRow.thenCells(), aliases,
+                    location);
             rows.add(new Rule.DecisionTableRule.Row(structRow.id(), whenStmts, thenStmts));
         }
 
         return new Rule.DecisionTableRule(id, description, rows, aliases);
     }
 
-    private List<Statement> buildDecisionStatements(List<TableVisitor.ColumnDef> columns, List<String> cells,
-            Map<String, Block> aliases) {
+    private static List<TableVisitor.ColumnDef> allColumns(TableVisitor.DecisionTableStructure structure) {
+        List<TableVisitor.ColumnDef> columns = new ArrayList<>(structure.whenColumns());
+        columns.addAll(structure.thenColumns());
+        return columns;
+    }
+
+    /// Returns the alias name referenced by a column header (`#name` or
+    /// ``#`some name` ``), or `null` if the column holds a plain expression.
+    private static String aliasName(TableVisitor.ColumnDef column) {
+        String columnExpr = column.expression();
+        if (!columnExpr.startsWith("#")) {
+            return null;
+        }
+        String aliasName = columnExpr.substring(1);
+        if (aliasName.length() >= 2 && aliasName.startsWith("`") && aliasName.endsWith("`")) {
+            aliasName = aliasName.substring(1, aliasName.length() - 1);
+        }
+        return aliasName;
+    }
+
+    private List<Statement> buildDecisionStatements(List<TableVisitor.ColumnDef> columns, List<TableVisitor.Cell> cells,
+            Map<String, Block> aliases, String location) {
         List<Statement> statements = new ArrayList<>();
 
         for (int i = 0; i < columns.size() && i < cells.size(); i++) {
-            String cellValue = cells.get(i);
+            TableVisitor.Cell cell = cells.get(i);
+            String cellValue = cell.text();
             String columnExpr = columns.get(i).expression();
 
             // Check if column references an alias
-            if (columnExpr.startsWith("#")) {
-                String aliasName = columnExpr.substring(1);
-                if (aliasName.startsWith("`") && aliasName.endsWith("`")) {
-                    aliasName = aliasName.substring(1, aliasName.length() - 1);
-                }
+            String aliasName = aliasName(columns.get(i));
+            if (aliasName != null) {
 
                 // Skip empty cells for aliases, but wildcards mean "invoke with no param"
                 if (cellValue.isEmpty()) {
@@ -239,8 +292,15 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
 
                     // Check if block has explicit parameters (new style [:paramName | ...])
                     if (!parameters.isEmpty()) {
+                        if (cellValue.equals("*")) {
+                            diagnostics.addError(
+                                    "Alias '#" + aliasName + "' expects a value for parameter '" + parameters.getFirst()
+                                            + "', but the cell in " + location + " is a wildcard",
+                                    cell.line(), cell.column());
+                            continue;
+                        }
                         // Substitute the cell value for the first parameter
-                        Expression cellExpr = parseCellAsExpression(cellValue);
+                        Expression cellExpr = tableVisitor.parseCell(cellValue, cell, location);
                         statements.add(new Statement.LetStatement(parameters.getFirst(), cellExpr));
                         // Add all the block statements
                         statements.addAll(aliasStatements);
@@ -257,33 +317,13 @@ public class RuleModuleVisitor extends IskaraParserBaseVisitor<RuleModule> {
                     continue;
                 }
                 // Combine column expression with cell value
-                String fullExpr = columnExpr + " " + cellValue;
-                Expression expr = parseCellAsExpression(fullExpr.trim());
+                String fullExpr = (columnExpr + " " + cellValue).trim();
+                Expression expr = tableVisitor.parseCell(fullExpr, cell, location);
                 statements.add(new Statement.ExpressionStatement(expr));
             }
         }
 
         return statements;
-    }
-
-    private Expression parseCellAsExpression(String text) {
-        if (text.isEmpty()) {
-            return new Expression.Literal.NullLiteral();
-        }
-        try {
-            var lexer = new work.spell.iskibal.parser.IskaraLexer(org.antlr.v4.runtime.CharStreams.fromString(text));
-            var tokens = new org.antlr.v4.runtime.CommonTokenStream(lexer);
-            var parser = new IskaraParser(tokens);
-            lexer.removeErrorListeners();
-            parser.removeErrorListeners();
-            var exprCtx = parser.expression();
-            if (parser.getNumberOfSyntaxErrors() == 0) {
-                return expressionVisitor.visit(exprCtx);
-            }
-        } catch (Exception e) {
-            // Fall through
-        }
-        return new Expression.Literal.StringLiteral(text);
     }
 
     // =========================================================================

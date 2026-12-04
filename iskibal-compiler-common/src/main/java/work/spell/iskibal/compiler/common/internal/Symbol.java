@@ -22,7 +22,10 @@ public record Symbol(String name, Kind kind, String type) {
         /// Data table column - accessible within template rules
         COLUMN,
         /// Module-level data table - read-only
-        DATATABLE
+        DATATABLE,
+        /// Imported type alias - usable as receiver of static messages, `new` and
+        /// static field navigation
+        TYPE
     }
 
     public static Symbol fact(String name, String type) {
@@ -47,6 +50,10 @@ public record Symbol(String name, Kind kind, String type) {
 
     public static Symbol dataTable(String name) {
         return new Symbol(name, Kind.DATATABLE, null);
+    }
+
+    public static Symbol type(String alias, String qualifiedName) {
+        return new Symbol(alias, Kind.TYPE, qualifiedName);
     }
 
     public boolean isWritable() {

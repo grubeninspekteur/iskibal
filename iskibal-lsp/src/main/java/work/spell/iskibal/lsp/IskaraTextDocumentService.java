@@ -21,15 +21,12 @@ import java.util.concurrent.ConcurrentHashMap;
 /// diagnostics and completion for Iskara files.
 public final class IskaraTextDocumentService implements TextDocumentService {
 
-    private static final List<String> KEYWORDS = List.of(
-            "module", "imports", "facts", "globals", "outputs",
-            "rule", "template", "decision", "table", "data",
-            "when", "then", "else", "end", "where", "let",
-            "true", "false", "null");
+    private static final List<String> KEYWORDS = List.of("module", "imports", "facts", "globals", "outputs", "aliases",
+            "rule", "template", "decision", "table", "data", "when", "then", "else", "end", "where", "let", "true",
+            "false", "null");
 
-    private static final List<String> SECTION_KEYWORDS = List.of(
-            "facts", "globals", "outputs", "imports", "rule",
-            "template", "decision", "data");
+    private static final List<String> SECTION_KEYWORDS = List.of("facts", "globals", "outputs", "imports", "aliases",
+            "rule", "template", "decision", "data");
 
     private final Map<String, String> documents = new ConcurrentHashMap<>();
     private final Map<String, ParseResult<RuleModule>> parseResults = new ConcurrentHashMap<>();
@@ -78,16 +75,15 @@ public final class IskaraTextDocumentService implements TextDocumentService {
 
     private void validateAndPublish(String uri) {
         var source = documents.get(uri);
-        if (source == null) return;
+        if (source == null)
+            return;
 
         var sourceName = sourceNameFromUri(uri);
         var options = ParseOptions.iskara(sourceName);
         var result = parser.parse(source, options);
         parseResults.put(uri, result);
 
-        var diagnostics = result.getDiagnostics().stream()
-                .map(IskaraTextDocumentService::toLspDiagnostic)
-                .toList();
+        var diagnostics = result.getDiagnostics().stream().map(IskaraTextDocumentService::toLspDiagnostic).toList();
 
         client.publishDiagnostics(new PublishDiagnosticsParams(uri, diagnostics));
     }
@@ -115,8 +111,7 @@ public final class IskaraTextDocumentService implements TextDocumentService {
     // -- Completion ------------------------------------------------------
 
     @Override
-    public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(
-            CompletionParams params) {
+    public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams params) {
         var items = new ArrayList<CompletionItem>();
 
         // Keyword completions
@@ -131,6 +126,7 @@ public final class IskaraTextDocumentService implements TextDocumentService {
         addSnippet(items, "globals", "globals {\n\t$0\n}");
         addSnippet(items, "outputs", "outputs {\n\t$0\n}");
         addSnippet(items, "imports", "imports {\n\t$0\n}");
+        addSnippet(items, "aliases", "aliases {\n\t${1:name} := [$0]\n}");
         addSnippet(items, "rule", "rule ${1:Name} \"${2:description}\"\nwhen\n\t$3\nthen\n\t$4\nend");
 
         // Identifier completions from the parsed model

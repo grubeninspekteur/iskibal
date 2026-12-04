@@ -85,8 +85,8 @@ public sealed interface Expression permits Expression.Identifier, Expression.Lit
     /// @param statements          the statements in the block body
     /// @param hasImplicitParameter true if this block uses the shorthand [| expr]
     ///                            syntax with implicit 'it' parameter
-    record Block(List<String> parameters, List<Statement> statements, boolean hasImplicitParameter)
-            implements Expression {
+    record Block(List<String> parameters, List<Statement> statements,
+            boolean hasImplicitParameter) implements Expression {
 
         /// Convenience constructor for blocks without explicit parameters.
         public Block(List<Statement> statements) {

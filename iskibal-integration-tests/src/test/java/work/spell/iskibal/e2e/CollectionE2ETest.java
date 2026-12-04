@@ -360,12 +360,8 @@ class CollectionE2ETest {
 
             Set<BigDecimal> rangeSet = rules.getOutput("result");
             assertThat(rangeSet).hasSize(5);
-            assertThat(rangeSet).containsExactlyInAnyOrder(
-                    new BigDecimal("1"),
-                    new BigDecimal("2"),
-                    new BigDecimal("3"),
-                    new BigDecimal("4"),
-                    new BigDecimal("5"));
+            assertThat(rangeSet).containsExactlyInAnyOrder(new BigDecimal("1"), new BigDecimal("2"),
+                    new BigDecimal("3"), new BigDecimal("4"), new BigDecimal("5"));
         }
 
         @Test
@@ -389,13 +385,8 @@ class CollectionE2ETest {
             rules.evaluate();
 
             Set<BigDecimal> rangeSet = rules.getOutput("result");
-            assertThat(rangeSet).containsExactlyInAnyOrder(
-                    new BigDecimal("1"),
-                    new BigDecimal("2"),
-                    new BigDecimal("3"),
-                    new BigDecimal("7"),
-                    new BigDecimal("9"),
-                    new BigDecimal("10"));
+            assertThat(rangeSet).containsExactlyInAnyOrder(new BigDecimal("1"), new BigDecimal("2"),
+                    new BigDecimal("3"), new BigDecimal("7"), new BigDecimal("9"), new BigDecimal("10"));
         }
 
         @Test
